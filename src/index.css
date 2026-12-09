@@ -1,0 +1,57 @@
+@import "tailwindcss";
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background: transparent !important;
+  overflow: hidden;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Crisp multi-layer legibility shadow over bright or dark game scenes without an opaque box */
+.lyric-shadow-active {
+  text-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.95),
+    0 2px 8px rgba(0, 0, 0, 0.8),
+    0 0 18px rgba(0, 0, 0, 0.55);
+}
+
+.lyric-shadow-muted {
+  text-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.9),
+    0 2px 6px rgba(0, 0, 0, 0.7);
+}
+
+@keyframes lyric-enter {
+  from {
+    opacity: 0.45;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-lyric-enter {
+  animation: lyric-enter 180ms ease-out;
+}
+
+/* Subtle thin scrollbar for plain-lyrics fallback & settings popover */
+.lyric-scrollbar::-webkit-scrollbar {
+  width: 4px;
+}
+
+.lyric-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.lyric-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 9999px;
+}
