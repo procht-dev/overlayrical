@@ -1,6 +1,6 @@
 [package]
 name = "overlayrical"
-version = "0.1.1"
+version = "1.0.0"
 description = "Lightweight transparent, always-on-top, click-through lyrics overlay"
 authors = ["Overlayrical"]
 edition = "2021"

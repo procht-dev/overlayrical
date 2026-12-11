@@ -3,7 +3,7 @@ use serde::Deserialize;
 use std::time::Duration;
 
 const LRCLIB_BASE_URL: &str = "https://lrclib.net";
-const USER_AGENT: &str = "Overlayrical/0.1.1 (https://github.com/overlayrical/overlayrical)";
+const USER_AGENT: &str = "Overlayrical/1.0.0 (https://github.com/procht-dev/overlayrical)";
 
 const VARIANT_KEYWORDS: &[&str] = &[
     "remix",
