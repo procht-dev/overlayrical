@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
   EVENT_MODE_CHANGED,
-  EVENT_OPEN_SETTINGS,
   type OverlayStatus,
+  type SettingsTab,
 } from "../types/overlay";
 
 const DEFAULT_STATUS: OverlayStatus = {
@@ -15,11 +15,25 @@ const DEFAULT_STATUS: OverlayStatus = {
   shortcutError: null,
 };
 
-export function useOverlayMode() {
+export function useOverlayMode(enabled = true) {
   const [status, setStatus] = useState<OverlayStatus>(DEFAULT_STATUS);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const errorTimerRef = useRef<number | null>(null);
+
+  const reportError = useCallback((label: string, err: unknown) => {
+    const msg = `${label}: ${err instanceof Error ? err.message : String(err)}`;
+    console.error(msg);
+    setActionError(msg);
+    if (errorTimerRef.current !== null) {
+      window.clearTimeout(errorTimerRef.current);
+    }
+    errorTimerRef.current = window.setTimeout(() => {
+      setActionError(null);
+    }, 5000);
+  }, []);
 
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
 
     invoke<OverlayStatus>("get_overlay_status")
@@ -33,49 +47,68 @@ export function useOverlayMode() {
     const unlistenMode = listen<OverlayStatus>(EVENT_MODE_CHANGED, (event) => {
       if (!active) return;
       setStatus(event.payload);
-      if (event.payload.isLocked) {
-        setSettingsOpen(false);
-      }
-    });
-
-    const unlistenSettings = listen(EVENT_OPEN_SETTINGS, () => {
-      if (active) setSettingsOpen(true);
     });
 
     return () => {
       active = false;
-      unlistenMode.then((fn) => fn());
-      unlistenSettings.then((fn) => fn());
+      if (errorTimerRef.current !== null) {
+        window.clearTimeout(errorTimerRef.current);
+      }
+      void unlistenMode.then((fn) => fn());
     };
-  }, []);
+  }, [enabled]);
 
-  const setLocked = useCallback(async (locked: boolean) => {
-    const next = await invoke<OverlayStatus>("set_locked", { locked });
-    setStatus(next);
-    if (next.isLocked) {
-      setSettingsOpen(false);
-    }
-  }, []);
+  const setLocked = useCallback(
+    async (locked: boolean) => {
+      try {
+        const next = await invoke<OverlayStatus>("set_locked", { locked });
+        setStatus(next);
+        setActionError(null);
+      } catch (err) {
+        reportError("Lock toggle failed", err);
+      }
+    },
+    [reportError],
+  );
 
   const toggleLocked = useCallback(async () => {
-    const next = await invoke<OverlayStatus>("toggle_locked");
-    setStatus(next);
-    if (next.isLocked) {
-      setSettingsOpen(false);
+    try {
+      const next = await invoke<OverlayStatus>("toggle_locked");
+      setStatus(next);
+      setActionError(null);
+    } catch (err) {
+      reportError("Lock toggle failed", err);
     }
-  }, []);
+  }, [reportError]);
 
   const hideOverlay = useCallback(async () => {
-    const next = await invoke<OverlayStatus>("hide_overlay");
-    setStatus(next);
-  }, []);
+    try {
+      const next = await invoke<OverlayStatus>("hide_overlay");
+      setStatus(next);
+      setActionError(null);
+    } catch (err) {
+      reportError("Hide failed", err);
+    }
+  }, [reportError]);
+
+  const toggleSettingsWindow = useCallback(
+    async (tab: SettingsTab = "settings") => {
+      try {
+        await invoke<boolean>("toggle_settings_window", { tab });
+        setActionError(null);
+      } catch (err) {
+        reportError("Settings panel failed", err);
+      }
+    },
+    [reportError],
+  );
 
   return {
     status,
-    settingsOpen,
-    setSettingsOpen,
+    actionError,
     setLocked,
     toggleLocked,
     hideOverlay,
+    toggleSettingsWindow,
   };
 }

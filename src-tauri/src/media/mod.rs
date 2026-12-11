@@ -1,3 +1,4 @@
+pub mod color;
 #[cfg(target_os = "windows")]
 pub mod smtc;
 pub mod spotify;
@@ -41,6 +42,8 @@ pub struct TrackInfo {
     pub album: Option<String>,
     pub duration_ms: u64,
     pub source_app: Option<String>,
+    #[serde(default)]
+    pub accent_color: Option<String>,
 }
 
 impl TrackInfo {
@@ -137,6 +140,7 @@ mod tests {
             album: Some("Blonde".to_string()),
             duration_ms: 307_200,
             source_app: Some("Spotify.exe".to_string()),
+            accent_color: None,
         };
         let b = TrackInfo {
             title: "nights".to_string(),
@@ -144,6 +148,7 @@ mod tests {
             album: None,
             duration_ms: 307_400,
             source_app: None,
+            accent_color: None,
         };
         assert_eq!(a.identity_key(), b.identity_key());
     }

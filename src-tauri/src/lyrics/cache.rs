@@ -8,6 +8,7 @@ use std::{
 };
 
 use super::{lrclib::extract_primary_artist, LyricsPayload, LyricsStatus};
+use crate::state::lock_or_recover;
 
 /// 24-hour TTL for cached `NotFound` results so unindexed tracks are not re-queried on pause/resume.
 pub const NEGATIVE_CACHE_TTL_SECS: u64 = 24 * 60 * 60;
@@ -33,6 +34,8 @@ struct CachedEntry {
     title: String,
     #[serde(default)]
     duration_sec: u64,
+    #[serde(default)]
+    track_offset_ms: i64,
     payload: LyricsPayload,
 }
 
@@ -184,6 +187,10 @@ impl LyricsCache {
                     if pruned {
                         Self::save_index_to_disk(dir, &index);
                     }
+                } else {
+                    // Corrupted or unreadable index.json: rebuild cleanly from entry files.
+                    Self::rebuild_index_from_dir(dir, &mut index, now);
+                    Self::save_index_to_disk(dir, &index);
                 }
             } else {
                 // One-time migration from legacy per-file cache without index.json.
@@ -238,10 +245,14 @@ impl LyricsCache {
         }
     }
 
-    fn save_index_to_disk(dir: &Path, index: &TrackIndex) {
+    fn serialize_index(index: &TrackIndex) -> Option<Vec<u8>> {
         let records: Vec<&IndexRecord> = index.entries.values().collect();
-        if let Ok(json) = serde_json::to_vec(&records) {
-            let _ = fs::write(dir.join(INDEX_FILE_NAME), json);
+        serde_json::to_vec(&records).ok()
+    }
+
+    fn save_index_to_disk(dir: &Path, index: &TrackIndex) {
+        if let Some(json) = Self::serialize_index(index) {
+            write_file_atomic(&dir.join(INDEX_FILE_NAME), &json);
         }
     }
 
@@ -277,14 +288,13 @@ impl LyricsCache {
     pub fn get(&self, key: &str) -> Option<LyricsPayload> {
         let now = now_unix_secs();
 
-        if let Some(entry) = self
-            .memory
-            .lock()
-            .expect("cache mutex poisoned")
-            .get(key)
-        {
+        if let Some(entry) = lock_or_recover(&self.memory).get(key) {
             if !is_entry_expired(&entry, now) {
-                return Some(with_cache_source(entry.payload, entry.manual_override));
+                return Some(with_cache_source(
+                    entry.payload,
+                    entry.manual_override,
+                    entry.track_offset_ms,
+                ));
             }
         }
 
@@ -293,20 +303,26 @@ impl LyricsCache {
         let entry: CachedEntry = serde_json::from_slice(&bytes).ok()?;
         if is_entry_expired(&entry, now) {
             let _ = fs::remove_file(&path);
-            let mut idx = self.index.lock().expect("index mutex poisoned");
-            idx.remove(key);
-            if let Some(ref dir) = self.disk_dir {
-                Self::save_index_to_disk(dir, &idx);
+            let index_json = {
+                let mut idx = lock_or_recover(&self.index);
+                idx.remove(key);
+                self.disk_dir
+                    .as_ref()
+                    .and_then(|_| Self::serialize_index(&idx))
+            };
+            if let (Some(ref dir), Some(json)) = (&self.disk_dir, index_json) {
+                write_file_atomic(&dir.join(INDEX_FILE_NAME), &json);
             }
             return None;
         }
 
-        self.memory
-            .lock()
-            .expect("cache mutex poisoned")
-            .insert(key.to_string(), entry.clone());
+        lock_or_recover(&self.memory).insert(key.to_string(), entry.clone());
 
-        Some(with_cache_source(entry.payload, entry.manual_override))
+        Some(with_cache_source(
+            entry.payload,
+            entry.manual_override,
+            entry.track_offset_ms,
+        ))
     }
 
     /// Stores a payload in bounded RAM LRU and persists it + `index.json` to disk.
@@ -331,53 +347,95 @@ impl LyricsCache {
             artist: clean_artist.clone(),
             title: clean_title.clone(),
             duration_sec,
+            track_offset_ms: payload.track_offset_ms,
             payload: payload.clone(),
         };
 
-        self.memory
-            .lock()
-            .expect("cache mutex poisoned")
-            .insert(key.to_string(), entry.clone());
+        lock_or_recover(&self.memory).insert(key.to_string(), entry.clone());
 
         if let Some(path) = self.entry_path(key) {
             if let Ok(json) = serde_json::to_vec(&entry) {
-                let _ = fs::write(path, json);
+                write_file_atomic(&path, &json);
             }
         }
 
-        let mut idx = self.index.lock().expect("index mutex poisoned");
-        idx.upsert(IndexRecord {
-            key: key.to_string(),
-            artist: clean_artist,
-            title: clean_title,
-            duration_sec,
-            manual_override,
-            is_negative,
-            cached_at_secs,
-        });
-        if let Some(ref dir) = self.disk_dir {
-            Self::save_index_to_disk(dir, &idx);
+        let index_json = {
+            let mut idx = lock_or_recover(&self.index);
+            idx.upsert(IndexRecord {
+                key: key.to_string(),
+                artist: clean_artist,
+                title: clean_title,
+                duration_sec,
+                manual_override,
+                is_negative,
+                cached_at_secs,
+            });
+            self.disk_dir
+                .as_ref()
+                .and_then(|_| Self::serialize_index(&idx))
+        };
+        if let (Some(ref dir), Some(json)) = (&self.disk_dir, index_json) {
+            write_file_atomic(&dir.join(INDEX_FILE_NAME), &json);
         }
+    }
+
+    /// Updates the per-track timing offset (`track_offset_ms`) for a cached entry and persists it to disk.
+    pub fn set_track_offset(
+        &self,
+        key: &str,
+        artist: &str,
+        title: &str,
+        duration_sec: u64,
+        fallback_payload: &LyricsPayload,
+        offset_ms: i64,
+    ) -> LyricsPayload {
+        let existing_manual = lock_or_recover(&self.index)
+            .entries
+            .get(key)
+            .map(|r| r.manual_override)
+            .unwrap_or(fallback_payload.manual_override);
+
+        let mut updated = self
+            .get(key)
+            .unwrap_or_else(|| fallback_payload.clone());
+        updated.track_offset_ms = offset_ms;
+        // Never freeze derived romanization text into disk cache so romanizer upgrades apply immediately.
+        for line in &mut updated.lines {
+            line.romanized = None;
+        }
+
+        self.insert(
+            key,
+            artist,
+            title,
+            duration_sec,
+            &updated,
+            updated.status == LyricsStatus::NotFound,
+            existing_manual,
+        );
+        updated
     }
 
     /// Removes cached entries for a track (e.g., when clearing a manual override).
     pub fn remove_key(&self, key: &str) {
-        self.memory
-            .lock()
-            .expect("cache mutex poisoned")
-            .remove(key);
+        lock_or_recover(&self.memory).remove(key);
         if let Some(path) = self.entry_path(key) {
             let _ = fs::remove_file(path);
         }
-        let mut idx = self.index.lock().expect("index mutex poisoned");
-        idx.remove(key);
-        if let Some(ref dir) = self.disk_dir {
-            Self::save_index_to_disk(dir, &idx);
+        let index_json = {
+            let mut idx = lock_or_recover(&self.index);
+            idx.remove(key);
+            self.disk_dir
+                .as_ref()
+                .and_then(|_| Self::serialize_index(&idx))
+        };
+        if let (Some(ref dir), Some(json)) = (&self.disk_dir, index_json) {
+            write_file_atomic(&dir.join(INDEX_FILE_NAME), &json);
         }
     }
 
     fn find_fallback_key(&self, artist: &str, title: &str, target_dur: u64) -> Option<String> {
-        let idx = self.index.lock().expect("index mutex poisoned");
+        let idx = lock_or_recover(&self.index);
         let norm_title = title.trim().to_lowercase();
         let keys = idx
             .by_track
@@ -417,8 +475,33 @@ fn entry_path_for(dir: &Path, key: &str) -> PathBuf {
     dir.join(format!("{:016x}.json", fnv1a_64(key.as_bytes())))
 }
 
-fn with_cache_source(mut payload: LyricsPayload, manual_override: bool) -> LyricsPayload {
+/// Writes `bytes` to a sibling temporary file and atomically renames it over `path`,
+/// preventing torn/truncated JSON manifests if the process is interrupted mid-write.
+fn write_file_atomic(path: &Path, bytes: &[u8]) {
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("cache");
+    let tmp_path = path.with_file_name(format!(".{file_name}.tmp.{}", std::process::id()));
+
+    if fs::write(&tmp_path, bytes).is_ok() {
+        if fs::rename(&tmp_path, path).is_ok() {
+            return;
+        }
+        let _ = fs::remove_file(&tmp_path);
+    }
+
+    // Fallback if a transient antivirus lock prevented rename on Windows.
+    let _ = fs::write(path, bytes);
+}
+
+fn with_cache_source(
+    mut payload: LyricsPayload,
+    manual_override: bool,
+    track_offset_ms: i64,
+) -> LyricsPayload {
     payload.manual_override = manual_override;
+    payload.track_offset_ms = track_offset_ms;
     if manual_override {
         payload.source = Some("manual-cache".to_string());
     } else if payload.status != LyricsStatus::NotFound {
@@ -469,6 +552,7 @@ mod tests {
             source: Some("lrclib-get".to_string()),
             error: None,
             manual_override: false,
+            track_offset_ms: 0,
         }
     }
 
@@ -510,6 +594,13 @@ mod tests {
             .expect("offline zero duration hit");
         assert_eq!(loaded_zero.status, LyricsStatus::Synced);
 
+        // Verify per-track offset persists across fresh cache reload.
+        fresh_cache.set_track_offset(&key, "Artist", "Song", 180, &loaded_zero, -350);
+        let reloaded = LyricsCache::new(Some(temp_dir.clone()))
+            .get_for_track("Artist", "Song", Some(180))
+            .expect("reloaded with offset");
+        assert_eq!(reloaded.track_offset_ms, -350);
+
         let _ = fs::remove_dir_all(&temp_dir);
     }
 
@@ -544,6 +635,46 @@ mod tests {
             .expect("disk fallback for evicted LRU entry");
         assert_eq!(oldest.status, LyricsStatus::Synced);
         assert_eq!(cache.memory.lock().unwrap().len(), 4);
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn atomic_writes_leave_no_temp_files_and_recover_corrupt_index() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "overlayrical_atomic_test_{}_{}",
+            std::process::id(),
+            now_unix_secs()
+        ));
+        let key = LyricsCache::build_key("AtomicArtist", "AtomicSong", Some(200));
+        {
+            let cache = LyricsCache::new(Some(temp_dir.clone()));
+            cache.insert(
+                &key,
+                "AtomicArtist",
+                "AtomicSong",
+                200,
+                &sample_payload(&key),
+                false,
+                false,
+            );
+        }
+
+        // Ensure no leftover `.tmp.*` files remain in cache directory.
+        let leftover_tmps = fs::read_dir(&temp_dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp."))
+            .count();
+        assert_eq!(leftover_tmps, 0);
+
+        // Corrupt index.json and confirm startup rebuilds it cleanly from entry files.
+        fs::write(temp_dir.join(INDEX_FILE_NAME), b"{corrupt").unwrap();
+        let rebuilt = LyricsCache::new(Some(temp_dir.clone()));
+        let hit = rebuilt
+            .get_for_track("AtomicArtist", "AtomicSong", Some(200))
+            .expect("rebuilt index should still find entry");
+        assert_eq!(hit.status, LyricsStatus::Synced);
 
         let _ = fs::remove_dir_all(&temp_dir);
     }

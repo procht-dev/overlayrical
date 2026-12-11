@@ -1,5 +1,15 @@
+import { DEFAULT_FONT, type FontSelection } from "../utils/fonts.ts";
+import {
+  DEFAULT_TRANSITION_STYLE,
+  type LyricTransitionStyle,
+} from "../utils/transitions.ts";
+
 export type TextAlignment = "left" | "center" | "right";
 export type PlainLyricsMode = "show" | "hide";
+export type ContextLineMode = "both" | "upcoming" | "previous" | "current";
+export type ProgressBarPosition = "top" | "bottom";
+export type RomanizationMode = "off" | "subtitle" | "replace";
+export type DockMode = "floating" | "taskbar";
 
 export interface WindowBounds {
   x: number;
@@ -8,28 +18,118 @@ export interface WindowBounds {
   height: number;
 }
 
+export interface ProgressBarSettings {
+  showLine: boolean;
+  showTimer: boolean;
+  showCountdown: boolean;
+  position: ProgressBarPosition;
+}
+
+export interface ThemeSettings {
+  activeColor: string;
+  contextColor: string;
+  outlineColor: string;
+  outlineWidth: number;
+  albumArtTint: boolean;
+}
+
+export interface BackgroundSettings {
+  enabled: boolean;
+  color: string;
+  opacity: number;
+  blur: boolean;
+  radius: number;
+}
+
+export interface AppProfileOverride {
+  windowBounds?: WindowBounds | null;
+  dockMode?: DockMode;
+  fontSize?: number;
+  opacity?: number;
+  alignment?: TextAlignment;
+  contextLineMode?: ContextLineMode;
+}
+
 export interface OverlaySettings {
+  font: FontSelection;
   fontSize: number;
   opacity: number;
   alignment: TextAlignment;
   offsetMs: number;
+  /** Legacy flag retained for migration from v0.1.0 settings.json */
   showAdjacentLines: boolean;
+  contextLineMode: ContextLineMode;
+  previousLineCount: number;
+  upcomingLineCount: number;
+  progressBar: ProgressBarSettings;
+  theme: ThemeSettings;
+  background: BackgroundSettings;
+  romanizationMode: RomanizationMode;
+  dockMode: DockMode;
+  taskbarAlign: TextAlignment;
+  taskbarWidth: number;
+  blacklistedApps: string[];
+  appProfiles: Record<string, AppProfileOverride>;
   plainLyricsMode: PlainLyricsMode;
   showInstrumental: boolean;
+  hideWhenNotPlaying: boolean;
+  /** Legacy boolean retained for migration to `transitionStyle` */
+  smoothTransitions: boolean;
+  transitionStyle: LyricTransitionStyle;
   shortcut: string;
   windowBounds: WindowBounds | null;
 }
 
 export const SETTINGS_STORE_FILE = "settings.json";
+export const EVENT_SETTINGS_UPDATED = "settings://updated";
+
+export const DEFAULT_PROGRESS_BAR: ProgressBarSettings = {
+  showLine: false,
+  showTimer: false,
+  showCountdown: false,
+  position: "bottom",
+};
+
+export const DEFAULT_THEME: ThemeSettings = {
+  activeColor: "#ffffff",
+  contextColor: "#ffffff",
+  outlineColor: "#000000",
+  outlineWidth: 0,
+  albumArtTint: false,
+};
+
+export const DEFAULT_BACKGROUND: BackgroundSettings = {
+  enabled: false,
+  color: "#0a0a0a",
+  opacity: 0.45,
+  blur: true,
+  radius: 12,
+};
 
 export const DEFAULT_SETTINGS: OverlaySettings = {
+  font: DEFAULT_FONT,
   fontSize: 24,
   opacity: 0.95,
   alignment: "center",
   offsetMs: 0,
   showAdjacentLines: true,
+  contextLineMode: "both",
+  previousLineCount: 1,
+  upcomingLineCount: 1,
+  progressBar: DEFAULT_PROGRESS_BAR,
+  theme: DEFAULT_THEME,
+  background: DEFAULT_BACKGROUND,
+  romanizationMode: "off",
+  dockMode: "floating",
+  taskbarAlign: "center",
+  taskbarWidth: 480,
+  blacklistedApps: [],
+  appProfiles: {},
   plainLyricsMode: "show",
   showInstrumental: true,
+  hideWhenNotPlaying: true,
+  smoothTransitions: true,
+  transitionStyle: DEFAULT_TRANSITION_STYLE,
   shortcut: "CommandOrControl+Shift+L",
   windowBounds: null,
 };

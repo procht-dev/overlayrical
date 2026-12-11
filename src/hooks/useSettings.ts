@@ -1,14 +1,38 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { emitTo, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { LazyStore } from "@tauri-apps/plugin-store";
 import {
+  DEFAULT_BACKGROUND,
+  DEFAULT_PROGRESS_BAR,
   DEFAULT_SETTINGS,
+  DEFAULT_THEME,
+  EVENT_SETTINGS_UPDATED,
   SETTINGS_STORE_FILE,
+  type BackgroundSettings,
   type OverlaySettings,
+  type ProgressBarSettings,
+  type ThemeSettings,
   type WindowBounds,
 } from "../types/settings";
+import { DEFAULT_FONT, type FontSelection } from "../utils/fonts";
+import { normalizeTransitionStyle } from "../utils/transitions";
 
 const store = new LazyStore(SETTINGS_STORE_FILE, { autoSave: 250 });
+
+function getPeerWindowLabel(): string | null {
+  try {
+    return getCurrentWindow().label === "settings" ? "main" : "settings";
+  } catch {
+    return null;
+  }
+}
+
+export interface UpdateSettingOptions {
+  /** Coalesce cross-window IPC on rAF and debounce store.set writes (for range/color sliders). */
+  throttlePersistMs?: number;
+}
 
 function isValidBounds(bounds: WindowBounds): boolean {
   return (
@@ -17,14 +41,143 @@ function isValidBounds(bounds: WindowBounds): boolean {
     bounds.x > -20000 &&
     bounds.y > -20000 &&
     bounds.width >= 200 &&
-    bounds.height >= 80
+    bounds.height >= 32
   );
 }
 
-export function useSettings() {
+function clampLineCount(value: unknown, fallback: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.max(1, Math.min(4, Math.round(value)));
+}
+
+function normalizeProgressBar(value: unknown): ProgressBarSettings {
+  if (!value || typeof value !== "object") {
+    return { ...DEFAULT_PROGRESS_BAR };
+  }
+  const obj = value as Partial<ProgressBarSettings>;
+  return {
+    showLine: Boolean(obj.showLine),
+    showTimer: Boolean(obj.showTimer),
+    showCountdown: Boolean(obj.showCountdown),
+    position: obj.position === "top" ? "top" : "bottom",
+  };
+}
+
+function normalizeFont(value: unknown): FontSelection {
+  if (!value || typeof value !== "object") {
+    return { ...DEFAULT_FONT };
+  }
+  const obj = value as Partial<FontSelection>;
+  const source =
+    obj.source === "system" || obj.source === "imported" ? obj.source : "builtin";
+  const fontVal =
+    typeof obj.value === "string" && obj.value.trim().length > 0
+      ? obj.value.trim()
+      : DEFAULT_FONT.value;
+  return {
+    source,
+    value: fontVal,
+    fileName: typeof obj.fileName === "string" ? obj.fileName : undefined,
+  };
+}
+
+function normalizeTheme(value: unknown): ThemeSettings {
+  if (!value || typeof value !== "object") {
+    return { ...DEFAULT_THEME };
+  }
+  const obj = value as Partial<ThemeSettings>;
+  return {
+    activeColor:
+      typeof obj.activeColor === "string" ? obj.activeColor : DEFAULT_THEME.activeColor,
+    contextColor:
+      typeof obj.contextColor === "string" ? obj.contextColor : DEFAULT_THEME.contextColor,
+    outlineColor:
+      typeof obj.outlineColor === "string" ? obj.outlineColor : DEFAULT_THEME.outlineColor,
+    outlineWidth:
+      typeof obj.outlineWidth === "number" && Number.isFinite(obj.outlineWidth)
+        ? Math.max(0, Math.min(3, obj.outlineWidth))
+        : DEFAULT_THEME.outlineWidth,
+    albumArtTint: Boolean(obj.albumArtTint),
+  };
+}
+
+function normalizeBackground(value: unknown): BackgroundSettings {
+  if (!value || typeof value !== "object") {
+    return { ...DEFAULT_BACKGROUND };
+  }
+  const obj = value as Partial<BackgroundSettings>;
+  return {
+    enabled: Boolean(obj.enabled),
+    color: typeof obj.color === "string" ? obj.color : DEFAULT_BACKGROUND.color,
+    opacity:
+      typeof obj.opacity === "number" && Number.isFinite(obj.opacity)
+        ? Math.max(0.05, Math.min(0.95, obj.opacity))
+        : DEFAULT_BACKGROUND.opacity,
+    blur: typeof obj.blur === "boolean" ? obj.blur : DEFAULT_BACKGROUND.blur,
+    radius:
+      typeof obj.radius === "number" && Number.isFinite(obj.radius)
+        ? Math.max(0, Math.min(32, Math.round(obj.radius)))
+        : DEFAULT_BACKGROUND.radius,
+  };
+}
+
+interface UseSettingsOptions {
+  /** Only the main overlay window persists windowBounds and repositions Settings on move. */
+  trackWindowBounds?: boolean;
+  /** Skip saving floating windowBounds while docked to taskbar or applying a profile. */
+  suspendBoundsSave?: boolean;
+}
+
+export function useSettings(options: UseSettingsOptions = {}) {
+  const { trackWindowBounds = false, suspendBoundsSave = false } = options;
   const [settings, setSettings] = useState<OverlaySettings>(DEFAULT_SETTINGS);
   const [loaded, setLoaded] = useState(false);
   const boundsTimerRef = useRef<number | null>(null);
+  const repositionTimerRef = useRef<number | null>(null);
+  const pendingEmitRef = useRef<Partial<OverlaySettings> | null>(null);
+  const emitRafRef = useRef<number | null>(null);
+  const pendingStoreRef = useRef<Partial<OverlaySettings> | null>(null);
+  const storeTimerRef = useRef<number | null>(null);
+  const suspendRef = useRef(suspendBoundsSave);
+  suspendRef.current = suspendBoundsSave;
+  const dockModeRef = useRef(settings.dockMode);
+  dockModeRef.current = settings.dockMode;
+
+  const flushStoreWrites = useCallback(() => {
+    if (storeTimerRef.current !== null) {
+      window.clearTimeout(storeTimerRef.current);
+      storeTimerRef.current = null;
+    }
+    const batch = pendingStoreRef.current;
+    pendingStoreRef.current = null;
+    if (!batch) return;
+    for (const [key, value] of Object.entries(batch)) {
+      void store.set(key, value).catch((err) => {
+        console.error(`Failed to persist setting '${key}':`, err);
+      });
+    }
+  }, []);
+
+  const flushPeerEmit = useCallback(() => {
+    if (emitRafRef.current !== null) {
+      window.cancelAnimationFrame(emitRafRef.current);
+      emitRafRef.current = null;
+    }
+    const batch = pendingEmitRef.current;
+    pendingEmitRef.current = null;
+    if (!batch) return;
+    const peer = getPeerWindowLabel();
+    if (peer) {
+      void emitTo(peer, EVENT_SETTINGS_UPDATED, batch).catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      flushPeerEmit();
+      flushStoreWrites();
+    };
+  }, [flushPeerEmit, flushStoreWrites]);
 
   useEffect(() => {
     let active = true;
@@ -35,12 +188,57 @@ export function useSettings() {
         const entries = await store.entries<unknown>();
         if (!active) return;
 
+        const rawMap = new Map(entries);
         const restored: Partial<OverlaySettings> = {};
         for (const [key, value] of entries) {
           if (key in DEFAULT_SETTINGS && value !== undefined) {
             (restored as Record<string, unknown>)[key] = value;
           }
         }
+
+        if (!rawMap.has("contextLineMode") && rawMap.get("showAdjacentLines") === false) {
+          restored.contextLineMode = "current";
+        }
+
+        restored.font = normalizeFont(restored.font);
+        restored.previousLineCount = clampLineCount(
+          restored.previousLineCount,
+          DEFAULT_SETTINGS.previousLineCount,
+        );
+        restored.upcomingLineCount = clampLineCount(
+          restored.upcomingLineCount,
+          DEFAULT_SETTINGS.upcomingLineCount,
+        );
+        restored.progressBar = normalizeProgressBar(restored.progressBar);
+        restored.theme = normalizeTheme(restored.theme);
+        restored.background = normalizeBackground(restored.background);
+        if (typeof restored.hideWhenNotPlaying !== "boolean") {
+          restored.hideWhenNotPlaying = DEFAULT_SETTINGS.hideWhenNotPlaying;
+        }
+        if (typeof restored.smoothTransitions !== "boolean") {
+          restored.smoothTransitions = DEFAULT_SETTINGS.smoothTransitions;
+        }
+        restored.transitionStyle = normalizeTransitionStyle(
+          rawMap.get("transitionStyle"),
+          rawMap.get("smoothTransitions"),
+        );
+        restored.smoothTransitions = restored.transitionStyle !== "instant";
+        if (
+          restored.romanizationMode !== "subtitle" &&
+          restored.romanizationMode !== "replace"
+        ) {
+          restored.romanizationMode = "off";
+        }
+        if (restored.dockMode !== "taskbar") {
+          restored.dockMode = "floating";
+        }
+        if (!Array.isArray(restored.blacklistedApps)) {
+          restored.blacklistedApps = [];
+        }
+        if (!restored.appProfiles || typeof restored.appProfiles !== "object") {
+          restored.appProfiles = {};
+        }
+
         setSettings((prev) => ({ ...prev, ...restored }));
       } catch (err) {
         console.error("Failed to load settings store:", err);
@@ -51,42 +249,79 @@ export function useSettings() {
 
     void hydrate();
 
+    const unlistenSync = listen<Partial<OverlaySettings>>(
+      EVENT_SETTINGS_UPDATED,
+      (event) => {
+        if (!active || !event.payload) return;
+        setSettings((prev) => ({
+          ...prev,
+          ...event.payload,
+          font: event.payload.font ? normalizeFont(event.payload.font) : prev.font,
+          progressBar: event.payload.progressBar
+            ? normalizeProgressBar(event.payload.progressBar)
+            : prev.progressBar,
+          theme: event.payload.theme ? normalizeTheme(event.payload.theme) : prev.theme,
+          background: event.payload.background
+            ? normalizeBackground(event.payload.background)
+            : prev.background,
+        }));
+      },
+    );
+
     return () => {
       active = false;
+      void unlistenSync.then((fn) => fn());
     };
   }, []);
 
-  // Persist window position & size on move/resize (debounced 350ms).
+  // Persist window position & size on move/resize (floating main overlay window only).
   useEffect(() => {
-    if (!loaded) return;
+    if (!loaded || !trackWindowBounds) return;
 
     const appWindow = getCurrentWindow();
     let active = true;
 
     const scheduleBoundsSave = () => {
-      if (boundsTimerRef.current !== null) {
-        window.clearTimeout(boundsTimerRef.current);
-      }
-      boundsTimerRef.current = window.setTimeout(async () => {
-        if (!active) return;
-        try {
-          const [pos, size] = await Promise.all([
-            appWindow.outerPosition(),
-            appWindow.outerSize(),
-          ]);
-          const nextBounds: WindowBounds = {
-            x: pos.x,
-            y: pos.y,
-            width: size.width,
-            height: size.height,
-          };
-          if (!isValidBounds(nextBounds)) return;
-          setSettings((prev) => ({ ...prev, windowBounds: nextBounds }));
-          await store.set("windowBounds", nextBounds);
-        } catch (err) {
-          console.error("Failed to persist window bounds:", err);
+      if (!suspendRef.current && dockModeRef.current === "floating") {
+        if (boundsTimerRef.current !== null) {
+          window.clearTimeout(boundsTimerRef.current);
         }
-      }, 350);
+        boundsTimerRef.current = window.setTimeout(async () => {
+          if (!active || suspendRef.current || dockModeRef.current !== "floating") return;
+          try {
+            const [pos, size] = await Promise.all([
+              appWindow.outerPosition(),
+              appWindow.outerSize(),
+            ]);
+            const nextBounds: WindowBounds = {
+              x: pos.x,
+              y: pos.y,
+              width: size.width,
+              height: size.height,
+            };
+            if (!isValidBounds(nextBounds)) return;
+            setSettings((prev) => ({ ...prev, windowBounds: nextBounds }));
+            const peer = getPeerWindowLabel();
+            if (peer) {
+              void emitTo(peer, EVENT_SETTINGS_UPDATED, { windowBounds: nextBounds }).catch(
+                () => {},
+              );
+            }
+            await store.set("windowBounds", nextBounds);
+          } catch (err) {
+            console.error("Failed to persist window bounds:", err);
+          }
+        }, 350);
+      }
+
+      if (repositionTimerRef.current !== null) {
+        window.clearTimeout(repositionTimerRef.current);
+      }
+      repositionTimerRef.current = window.setTimeout(() => {
+        if (active) {
+          void invoke("reposition_settings_window").catch(() => {});
+        }
+      }, 120);
     };
 
     const unlistenMove = appWindow.onMoved(scheduleBoundsSave);
@@ -97,50 +332,86 @@ export function useSettings() {
       if (boundsTimerRef.current !== null) {
         window.clearTimeout(boundsTimerRef.current);
       }
+      if (repositionTimerRef.current !== null) {
+        window.clearTimeout(repositionTimerRef.current);
+      }
       void unlistenMove.then((fn) => fn());
       void unlistenResize.then((fn) => fn());
     };
-  }, [loaded]);
+  }, [loaded, trackWindowBounds]);
+
+  const updateSettings = useCallback(
+    (patch: Partial<OverlaySettings>, opts?: UpdateSettingOptions) => {
+      setSettings((prev) => ({ ...prev, ...patch }));
+
+      const throttleMs = opts?.throttlePersistMs ?? 0;
+      if (throttleMs > 0) {
+        pendingEmitRef.current = { ...(pendingEmitRef.current ?? {}), ...patch };
+        if (emitRafRef.current === null) {
+          emitRafRef.current = window.requestAnimationFrame(() => {
+            emitRafRef.current = null;
+            flushPeerEmit();
+          });
+        }
+
+        pendingStoreRef.current = { ...(pendingStoreRef.current ?? {}), ...patch };
+        if (storeTimerRef.current !== null) {
+          window.clearTimeout(storeTimerRef.current);
+        }
+        storeTimerRef.current = window.setTimeout(flushStoreWrites, throttleMs);
+        return;
+      }
+
+      // Discrete update: merge any queued throttled changes and flush immediately.
+      pendingEmitRef.current = { ...(pendingEmitRef.current ?? {}), ...patch };
+      flushPeerEmit();
+
+      pendingStoreRef.current = { ...(pendingStoreRef.current ?? {}), ...patch };
+      flushStoreWrites();
+    },
+    [flushPeerEmit, flushStoreWrites],
+  );
 
   const updateSetting = useCallback(
-    <K extends keyof OverlaySettings>(key: K, value: OverlaySettings[K]) => {
-      setSettings((prev) => ({ ...prev, [key]: value }));
-      void store.set(key, value).catch((err) => {
-        console.error(`Failed to persist setting '${key}':`, err);
-      });
+    <K extends keyof OverlaySettings>(
+      key: K,
+      value: OverlaySettings[K],
+      opts?: UpdateSettingOptions,
+    ) => {
+      updateSettings({ [key]: value } as Partial<OverlaySettings>, opts);
     },
-    [],
+    [updateSettings],
   );
 
   const resetVisualSettings = useCallback(() => {
-    const keys: Array<keyof OverlaySettings> = [
-      "fontSize",
-      "opacity",
-      "alignment",
-      "offsetMs",
-      "showAdjacentLines",
-      "plainLyricsMode",
-      "showInstrumental",
-    ];
-    setSettings((prev) => ({
-      ...prev,
+    const resetPatch: Partial<OverlaySettings> = {
+      font: { ...DEFAULT_FONT },
       fontSize: DEFAULT_SETTINGS.fontSize,
       opacity: DEFAULT_SETTINGS.opacity,
       alignment: DEFAULT_SETTINGS.alignment,
       offsetMs: DEFAULT_SETTINGS.offsetMs,
-      showAdjacentLines: DEFAULT_SETTINGS.showAdjacentLines,
+      contextLineMode: DEFAULT_SETTINGS.contextLineMode,
+      previousLineCount: DEFAULT_SETTINGS.previousLineCount,
+      upcomingLineCount: DEFAULT_SETTINGS.upcomingLineCount,
+      progressBar: { ...DEFAULT_PROGRESS_BAR },
+      theme: { ...DEFAULT_THEME },
+      background: { ...DEFAULT_BACKGROUND },
+      romanizationMode: DEFAULT_SETTINGS.romanizationMode,
       plainLyricsMode: DEFAULT_SETTINGS.plainLyricsMode,
       showInstrumental: DEFAULT_SETTINGS.showInstrumental,
-    }));
-    for (const key of keys) {
-      void store.set(key, DEFAULT_SETTINGS[key]);
-    }
-  }, []);
+      hideWhenNotPlaying: DEFAULT_SETTINGS.hideWhenNotPlaying,
+      transitionStyle: DEFAULT_SETTINGS.transitionStyle,
+    };
+
+    updateSettings(resetPatch);
+    void invoke("set_romanization_enabled", { enabled: false }).catch(() => {});
+  }, [updateSettings]);
 
   return {
     settings,
     loaded,
     updateSetting,
+    updateSettings,
     resetVisualSettings,
   };
 }

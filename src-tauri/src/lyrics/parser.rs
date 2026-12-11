@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 pub struct LyricLine {
     pub time_ms: u64,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub romanized: Option<String>,
 }
 
 /// Parses standard LRC text (`[mm:ss.xx]`, `[mm:ss.xxx]`, `[mm:ss]`) into a
@@ -44,6 +46,7 @@ pub fn parse_lrc(raw: &str) -> Vec<LyricLine> {
             lines.push(LyricLine {
                 time_ms,
                 text: text.clone(),
+                romanized: None,
             });
         }
     }
@@ -65,11 +68,6 @@ fn parse_timestamp_tag(tag: &str) -> Option<u64> {
         None => (sec_part.parse::<u64>().ok()?, 0),
     };
 
-    if secs_str >= 60 && mins == 0 {
-        // Allow e.g. [90.00] only if formatted normally; standard LRC seconds < 60
-    }
-
-    let _ = secs_str;
     let total_ms = mins
         .saturating_mul(60_000)
         .saturating_add(secs_str.saturating_mul(1_000))
@@ -108,15 +106,18 @@ mod tests {
             vec![
                 LyricLine {
                     time_ms: 12_340,
-                    text: "First line".to_string()
+                    text: "First line".to_string(),
+                    romanized: None,
                 },
                 LyricLine {
                     time_ms: 65_678,
-                    text: "Second line".to_string()
+                    text: "Second line".to_string(),
+                    romanized: None,
                 },
                 LyricLine {
                     time_ms: 120_000,
-                    text: "Third line".to_string()
+                    text: "Third line".to_string(),
+                    romanized: None,
                 },
             ]
         );

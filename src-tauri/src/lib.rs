@@ -1,4 +1,6 @@
 mod coordinator;
+mod fonts;
+mod foreground;
 mod lyrics;
 mod media;
 mod shortcut;
@@ -24,12 +26,29 @@ pub fn run() {
             window::toggle_locked,
             window::hide_overlay,
             window::update_global_shortcut,
+            window::toggle_settings_window,
+            window::close_settings_window,
+            window::get_settings_tab,
+            window::set_settings_tab,
+            window::reposition_settings_window,
+            window::apply_dock_mode,
+            window::apply_window_bounds,
+            window::get_main_window_bounds,
+            foreground::get_foreground_app,
+            foreground::list_running_apps,
+            fonts::list_system_fonts,
+            fonts::list_imported_fonts,
+            fonts::import_font_file,
+            fonts::read_imported_font_bytes,
+            fonts::delete_imported_font,
             coordinator::get_media_state,
             coordinator::get_current_lyrics,
             coordinator::search_lyrics_candidates,
             coordinator::select_lyrics_candidate,
             coordinator::apply_custom_lrc,
             coordinator::clear_lyrics_override,
+            coordinator::set_track_offset,
+            coordinator::set_romanization_enabled,
             coordinator::get_active_provider,
             coordinator::set_media_provider,
             coordinator::get_spotify_auth_status,
@@ -54,8 +73,9 @@ pub fn run() {
                 .unwrap_or_else(|_| status.clone());
             let _ = handle.emit(state::EVENT_MODE_CHANGED, &initial_status);
 
-            // Start OS media tracking + LRCLIB lyrics coordinator.
+            // Start OS media tracking + LRCLIB lyrics coordinator + foreground watcher.
             coordinator::start_coordinator(handle);
+            foreground::start_foreground_watcher(handle);
 
             Ok(())
         })
@@ -65,6 +85,8 @@ pub fn run() {
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
             shortcut::unregister_all(app_handle);
+            coordinator::shutdown(app_handle);
+            foreground::stop_foreground_watcher();
         }
     });
 }

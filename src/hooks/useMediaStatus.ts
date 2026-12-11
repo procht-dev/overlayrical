@@ -25,11 +25,12 @@ const DEFAULT_LYRICS: LyricsPayload = {
   error: null,
 };
 
-export function useMediaStatus() {
+export function useMediaStatus(enabled = true) {
   const [media, setMedia] = useState<MediaState>(DEFAULT_MEDIA);
   const [lyrics, setLyrics] = useState<LyricsPayload>(DEFAULT_LYRICS);
 
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
 
     invoke<MediaState>("get_media_state")
@@ -54,10 +55,10 @@ export function useMediaStatus() {
 
     return () => {
       active = false;
-      unlistenMedia.then((fn) => fn());
-      unlistenLyrics.then((fn) => fn());
+      void unlistenMedia.then((fn) => fn());
+      void unlistenLyrics.then((fn) => fn());
     };
-  }, []);
+  }, [enabled]);
 
   return { media, lyrics };
 }

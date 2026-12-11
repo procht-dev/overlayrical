@@ -1,14 +1,15 @@
 pub mod cache;
 pub mod lrclib;
 pub mod parser;
+pub mod romanize;
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 
 use self::{
     cache::LyricsCache,
-    lrclib::{extract_primary_artist, LrclibClient, LrclibRecord},
+    lrclib::{clean_media_metadata, extract_primary_artist, LrclibClient, LrclibRecord},
     parser::{parse_lrc, LyricLine},
 };
 use crate::media::TrackInfo;
@@ -39,6 +40,8 @@ pub struct LyricsPayload {
     pub error: Option<String>,
     #[serde(default)]
     pub manual_override: bool,
+    #[serde(default)]
+    pub track_offset_ms: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -64,6 +67,7 @@ impl LyricsPayload {
             source: None,
             error: None,
             manual_override: false,
+            track_offset_ms: 0,
         }
     }
 
@@ -76,6 +80,7 @@ impl LyricsPayload {
             source: None,
             error: None,
             manual_override: false,
+            track_offset_ms: 0,
         }
     }
 }
@@ -83,14 +88,14 @@ impl LyricsPayload {
 /// High-level lyrics service combining memory/disk cache, LRCLIB HTTP client, and LRC parser.
 pub struct LyricsService {
     client: LrclibClient,
-    cache: LyricsCache,
+    cache: Arc<LyricsCache>,
 }
 
 impl LyricsService {
     pub fn new(cache_dir: Option<PathBuf>) -> Self {
         Self {
             client: LrclibClient::new(),
-            cache: LyricsCache::new(cache_dir),
+            cache: Arc::new(LyricsCache::new(cache_dir)),
         }
     }
 
@@ -104,10 +109,16 @@ impl LyricsService {
         let duration_sec = Self::track_duration_sec(track);
         let key = LyricsCache::build_key(&track.artist, &track.title, duration_sec);
 
-        if let Some(cached) = self
-            .cache
-            .get_for_track(&track.artist, &track.title, duration_sec)
-        {
+        let cache = Arc::clone(&self.cache);
+        let artist_lookup = track.artist.clone();
+        let title_lookup = track.title.clone();
+        let cached = tokio::task::spawn_blocking(move || {
+            cache.get_for_track(&artist_lookup, &title_lookup, duration_sec)
+        })
+        .await
+        .ok()
+        .flatten();
+        if let Some(cached) = cached {
             return cached;
         }
 
@@ -120,6 +131,7 @@ impl LyricsService {
                 source: None,
                 error: Some("Missing track title or artist metadata".to_string()),
                 manual_override: false,
+                track_offset_ms: 0,
             };
         }
 
@@ -141,15 +153,24 @@ impl LyricsService {
                         outcome.source.map(str::to_string),
                         false,
                     );
-                    self.cache.insert(
-                        &key,
-                        &track.artist,
-                        &track.title,
-                        duration_sec.unwrap_or(0),
-                        &payload,
-                        false,
-                        false,
-                    );
+                    let cache = Arc::clone(&self.cache);
+                    let key_save = key.clone();
+                    let artist_save = track.artist.clone();
+                    let title_save = track.title.clone();
+                    let payload_save = payload.clone();
+                    let dur = duration_sec.unwrap_or(0);
+                    let _ = tokio::task::spawn_blocking(move || {
+                        cache.insert(
+                            &key_save,
+                            &artist_save,
+                            &title_save,
+                            dur,
+                            &payload_save,
+                            false,
+                            false,
+                        );
+                    })
+                    .await;
                     payload
                 }
                 None => {
@@ -161,16 +182,26 @@ impl LyricsService {
                         source: None,
                         error: None,
                         manual_override: false,
+                        track_offset_ms: 0,
                     };
-                    self.cache.insert(
-                        &key,
-                        &track.artist,
-                        &track.title,
-                        duration_sec.unwrap_or(0),
-                        &payload,
-                        true,
-                        false,
-                    );
+                    let cache = Arc::clone(&self.cache);
+                    let key_save = key.clone();
+                    let artist_save = track.artist.clone();
+                    let title_save = track.title.clone();
+                    let payload_save = payload.clone();
+                    let dur = duration_sec.unwrap_or(0);
+                    let _ = tokio::task::spawn_blocking(move || {
+                        cache.insert(
+                            &key_save,
+                            &artist_save,
+                            &title_save,
+                            dur,
+                            &payload_save,
+                            true,
+                            false,
+                        );
+                    })
+                    .await;
                     payload
                 }
             },
@@ -182,6 +213,7 @@ impl LyricsService {
                 source: None,
                 error: Some(err),
                 manual_override: false,
+                track_offset_ms: 0,
             },
         }
     }
@@ -195,13 +227,14 @@ impl LyricsService {
         let records = if let Some(q) = custom_query.map(str::trim).filter(|s| !s.is_empty()) {
             self.client.search_candidates(None, None, Some(q)).await?
         } else if let Some(t) = track {
-            let primary = extract_primary_artist(&t.artist);
+            let (clean_artist, clean_title) = clean_media_metadata(&t.artist, &t.title);
+            let primary = extract_primary_artist(&clean_artist);
             let mut list = self
                 .client
-                .search_candidates(Some(primary), Some(&t.title), None)
+                .search_candidates(Some(primary), Some(&clean_title), None)
                 .await?;
             if list.is_empty() {
-                let free = format!("{primary} {}", t.title);
+                let free = format!("{primary} {clean_title}");
                 list = self.client.search_candidates(None, None, Some(&free)).await?;
             }
             list
@@ -223,15 +256,24 @@ impl LyricsService {
         let record = self.client.fetch_by_id(record_id).await?;
         let payload = record_to_payload(&key, record, Some("manual".to_string()), true);
 
-        self.cache.insert(
-            &key,
-            &track.artist,
-            &track.title,
-            duration_sec.unwrap_or(0),
-            &payload,
-            false,
-            true,
-        );
+        let cache = Arc::clone(&self.cache);
+        let key_save = key.clone();
+        let artist_save = track.artist.clone();
+        let title_save = track.title.clone();
+        let payload_save = payload.clone();
+        let dur = duration_sec.unwrap_or(0);
+        let _ = tokio::task::spawn_blocking(move || {
+            cache.insert(
+                &key_save,
+                &artist_save,
+                &title_save,
+                dur,
+                &payload_save,
+                false,
+                true,
+            );
+        })
+        .await;
         Ok(payload)
     }
 
@@ -254,6 +296,7 @@ impl LyricsService {
                 source: Some("manual-lrc".to_string()),
                 error: None,
                 manual_override: true,
+                track_offset_ms: 0,
             }
         } else {
             LyricsPayload {
@@ -264,6 +307,7 @@ impl LyricsService {
                 source: Some("manual-lrc".to_string()),
                 error: None,
                 manual_override: true,
+                track_offset_ms: 0,
             }
         };
 
@@ -279,11 +323,42 @@ impl LyricsService {
         Ok(payload)
     }
 
+    /// Persists a per-track timing offset (`±ms`) in the cache for the given track.
+    pub fn set_track_offset(
+        &self,
+        track: &TrackInfo,
+        current: &LyricsPayload,
+        offset_ms: i64,
+    ) -> LyricsPayload {
+        let duration_sec = Self::track_duration_sec(track);
+        let key = LyricsCache::build_key(&track.artist, &track.title, duration_sec);
+        let clamped = offset_ms.clamp(-10_000, 10_000);
+        self.cache.set_track_offset(
+            &key,
+            &track.artist,
+            &track.title,
+            duration_sec.unwrap_or(0),
+            current,
+            clamped,
+        )
+    }
+
+    /// Populates `romanized` strings on synced lines (lazy, fast no-op for Latin songs).
+    pub fn romanize_payload(&self, payload: &mut LyricsPayload) {
+        if payload.status == LyricsStatus::Synced && !payload.lines.is_empty() {
+            romanize::romanize_lines(&mut payload.lines);
+        }
+    }
+
     /// Clears the cached override for `track` and re-fetches automatically.
     pub async fn clear_override(&self, track: &TrackInfo) -> LyricsPayload {
         let duration_sec = Self::track_duration_sec(track);
         let key = LyricsCache::build_key(&track.artist, &track.title, duration_sec);
-        self.cache.remove_key(&key);
+        let cache = Arc::clone(&self.cache);
+        let _ = tokio::task::spawn_blocking(move || {
+            cache.remove_key(&key);
+        })
+        .await;
         self.get_or_fetch(track).await
     }
 }
@@ -334,6 +409,7 @@ fn record_to_payload(
             source,
             error: None,
             manual_override,
+            track_offset_ms: 0,
         };
     }
 
@@ -348,6 +424,7 @@ fn record_to_payload(
                 source,
                 error: None,
                 manual_override,
+                track_offset_ms: 0,
             };
         }
     }
@@ -361,6 +438,7 @@ fn record_to_payload(
             source,
             error: None,
             manual_override,
+            track_offset_ms: 0,
         };
     }
 
@@ -372,5 +450,6 @@ fn record_to_payload(
         source,
         error: None,
         manual_override,
+        track_offset_ms: 0,
     }
 }

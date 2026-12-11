@@ -60,7 +60,10 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 let _ = window::toggle_visibility(app);
             }
             MENU_SETTINGS => {
-                let _ = window::open_settings(app);
+                let handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = window::open_settings(&handle).await;
+                });
             }
             MENU_QUIT => {
                 app.exit(0);

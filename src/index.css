@@ -13,36 +13,154 @@ body,
   -webkit-font-smoothing: antialiased;
 }
 
-/* Crisp multi-layer legibility shadow over bright or dark game scenes without an opaque box */
-.lyric-shadow-active {
-  text-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.95),
-    0 2px 8px rgba(0, 0, 0, 0.8),
-    0 0 18px rgba(0, 0, 0, 0.55);
-}
-
+/* Crisp legibility shadow for secondary / muted labels over bright or dark scenes */
 .lyric-shadow-muted {
   text-shadow:
     0 1px 2px rgba(0, 0, 0, 0.9),
     0 2px 6px rgba(0, 0, 0, 0.7);
 }
 
-@keyframes lyric-enter {
-  from {
-    opacity: 0.45;
-    transform: translateY(4px);
+/*
+ * Pure GPU-composited lyric reel transitions (transform & opacity only; zero height reflow).
+ * Scoped by [data-lyric-transition] so switching presets never mutates inheritable CSS vars.
+ */
+.lyric-reel-track {
+  will-change: transform;
+}
+
+.lyric-reel-line[data-in-buffer="true"] {
+  will-change: transform, opacity;
+}
+
+/* 1. Smooth Glide (default): crisp ease-out deceleration, zero overshoot */
+[data-lyric-transition="smooth"] .lyric-reel-track {
+  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-lyric-transition="smooth"] .lyric-reel-line[data-in-buffer="true"] {
+  transition:
+    transform 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 300ms cubic-bezier(0.4, 0, 0.2, 1),
+    color 260ms ease;
+}
+
+/* 2. Ease In-Out: symmetrical lyrical glide */
+[data-lyric-transition="ease-in-out"] .lyric-reel-track {
+  transition: transform 460ms cubic-bezier(0.65, 0, 0.35, 1);
+}
+[data-lyric-transition="ease-in-out"] .lyric-reel-line[data-in-buffer="true"] {
+  transition:
+    transform 420ms cubic-bezier(0.65, 0, 0.35, 1),
+    opacity 360ms cubic-bezier(0.4, 0, 0.2, 1),
+    color 320ms ease;
+}
+
+/* 3. Spring Bounce: native Chromium GPU-composited linear() damped spring (~4% subtle overshoot) */
+[data-lyric-transition="spring"] .lyric-reel-track {
+  transition: transform 580ms
+    linear(
+      0,
+      0.009,
+      0.035 2.1%,
+      0.141 4.4%,
+      0.723 12.9%,
+      0.938 16.7%,
+      1.017,
+      1.041 21.8%,
+      1.044 24.4%,
+      1.028 31.3%,
+      1.004 41.2%,
+      0.997 50.8%,
+      1 75%,
+      1
+    );
+}
+[data-lyric-transition="spring"] .lyric-reel-line[data-in-buffer="true"] {
+  transition:
+    transform 540ms
+      linear(
+        0,
+        0.009,
+        0.035 2.1%,
+        0.141 4.4%,
+        0.723 12.9%,
+        0.938 16.7%,
+        1.017,
+        1.041 21.8%,
+        1.044 24.4%,
+        1.028 31.3%,
+        1.004 41.2%,
+        0.997 50.8%,
+        1 75%,
+        1
+      ),
+    opacity 300ms ease-out,
+    color 260ms ease;
+}
+
+/* 4. Snappy: fast, punchy deceleration for high-BPM music & gaming */
+[data-lyric-transition="snappy"] .lyric-reel-track {
+  transition: transform 210ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+[data-lyric-transition="snappy"] .lyric-reel-line[data-in-buffer="true"] {
+  transition:
+    transform 190ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 160ms ease-out,
+    color 160ms ease;
+}
+
+/* 5. Apple Blur: smooth glide + subtle capped depth-of-field blur strictly on buffered lines */
+[data-lyric-transition="blur-glide"] .lyric-reel-track {
+  transition: transform 460ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-lyric-transition="blur-glide"] .lyric-reel-line[data-in-buffer="true"] {
+  will-change: transform, opacity, filter;
+  transition:
+    transform 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 360ms cubic-bezier(0.4, 0, 0.2, 1),
+    filter 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 300ms ease;
+}
+
+/* 6. Soft Fade: pure crossfade & gentle scale with zero vertical movement */
+@keyframes lyric-soft-fade-active {
+  0% {
+    opacity: 0.16;
+    transform: translate3d(0, 0, 0) scale(0.965);
   }
-  to {
-    opacity: 1;
-    transform: translateY(0);
+  100% {
+    opacity: var(--lyric-fade-target, 1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
-.animate-lyric-enter {
-  animation: lyric-enter 180ms ease-out;
+@keyframes lyric-soft-fade-context {
+  0% {
+    opacity: 0.08;
+  }
+  100% {
+    opacity: var(--lyric-fade-target, 0.5);
+  }
 }
 
-/* Subtle thin scrollbar for plain-lyrics fallback & settings popover */
+.lyric-fade-active {
+  animation: lyric-soft-fade-active 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.lyric-fade-context {
+  animation: lyric-soft-fade-context 240ms ease-out both;
+  will-change: opacity;
+}
+
+/* 7. Instant preset OR track-change / large-seek snap (preserves GPU layers without transition) */
+[data-lyric-transition="instant"] .lyric-reel-track,
+[data-lyric-transition="instant"] .lyric-reel-line,
+[data-instant="true"] .lyric-reel-track,
+[data-instant="true"] .lyric-reel-line {
+  transition: none !important;
+}
+
+/* Subtle thin scrollbar for plain-lyrics fallback & settings window */
 .lyric-scrollbar::-webkit-scrollbar {
   width: 4px;
 }

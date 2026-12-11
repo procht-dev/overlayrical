@@ -6,6 +6,7 @@ export interface TrackInfo {
   album: string | null;
   durationMs: number;
   sourceApp: string | null;
+  accentColor?: string | null;
 }
 
 export interface MediaState {
@@ -19,6 +20,7 @@ export interface MediaState {
 export interface LyricLine {
   timeMs: number;
   text: string;
+  romanized?: string | null;
 }
 
 export type LyricsStatus =
@@ -38,6 +40,7 @@ export interface LyricsPayload {
   source: string | null;
   error: string | null;
   manualOverride?: boolean;
+  trackOffsetMs?: number;
 }
 
 export interface LyricsCandidateSummary {
@@ -58,6 +61,12 @@ export interface SpotifyAuthStatus {
   error: string | null;
 }
 
+export interface ForegroundApp {
+  processName: string;
+  windowTitle: string;
+}
+
 export const EVENT_MEDIA_STATE_CHANGED = "media://state-changed";
 export const EVENT_LYRICS_UPDATED = "lyrics://updated";
 export const EVENT_SPOTIFY_AUTH_CHANGED = "spotify://auth-changed";
+export const EVENT_FOREGROUND_CHANGED = "window://foreground-changed";

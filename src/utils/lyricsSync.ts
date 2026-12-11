@@ -55,3 +55,40 @@ export function findActiveLineIndex(
 
   return result;
 }
+
+/** Maximum backward clock/SMTC jitter (ms) damped on the same playing track to prevent N -> N-1 -> N flicker. */
+export const BACKWARD_DRIFT_DAMP_MS = 350;
+
+/**
+ * Returns true when an incoming media snapshot on the same actively playing track is
+ * only slightly behind our live monotonic clock (< 350ms) and should be damped rather
+ * than causing a brief backward line flicker.
+ */
+export function shouldDampBackwardDrift(
+  localPosMs: number,
+  incomingPosMs: number,
+  sameTrack: boolean,
+  isPlaying: boolean,
+): boolean {
+  if (!sameTrack || !isPlaying) return false;
+  const backwardDelta = localPosMs - incomingPosMs;
+  return backwardDelta > 0 && backwardDelta < BACKWARD_DRIFT_DAMP_MS;
+}
+
+/**
+ * Computes the exact milliseconds to wait until the next lyric timestamp,
+ * clamped to `[16, 1000]` ms for high precision with minimal JS wakeups.
+ * Returns `null` when already on (or past) the final line.
+ */
+export function computeNextLineDelayMs(
+  lines: readonly LyricLine[],
+  activeIndex: number,
+  adjustedPosMs: number,
+): number | null {
+  const nextIdx = activeIndex + 1;
+  if (nextIdx < 0 || nextIdx >= lines.length) {
+    return null;
+  }
+  const delta = lines[nextIdx].timeMs - adjustedPosMs + 6;
+  return Math.max(16, Math.min(1000, Math.ceil(delta)));
+}

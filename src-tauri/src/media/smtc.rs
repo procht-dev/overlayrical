@@ -10,11 +10,16 @@ use windows::{
     Media::Control::{
         GlobalSystemMediaTransportControlsSession as SmtcSession,
         GlobalSystemMediaTransportControlsSessionManager as SmtcManager,
+        GlobalSystemMediaTransportControlsSessionMediaProperties as SmtcMediaProps,
         GlobalSystemMediaTransportControlsSessionPlaybackStatus as WinPlaybackStatus,
     },
+    Storage::Streams::DataReader,
 };
 
-use super::{now_unix_ms, BoxFuture, MediaProvider, MediaState, PlaybackStatus, TrackInfo};
+use super::{
+    color::extract_accent_color_hex, now_unix_ms, BoxFuture, MediaProvider, MediaState,
+    PlaybackStatus, TrackInfo,
+};
 
 /// Difference between Windows FILETIME epoch (1601-01-01) and Unix epoch (1970-01-01)
 /// in 100-nanosecond ticks.
@@ -101,6 +106,58 @@ impl Drop for SessionSubscription {
     }
 }
 
+struct ManagerSubscription {
+    manager: SmtcManager,
+    sessions_token: i64,
+    current_token: i64,
+}
+
+impl ManagerSubscription {
+    fn attach(
+        manager: SmtcManager,
+        notify: &Arc<Notify>,
+        media_dirty: &Arc<AtomicBool>,
+    ) -> Result<Self, String> {
+        let n_sessions = Arc::clone(notify);
+        let md_sessions = Arc::clone(media_dirty);
+        let sessions_token = manager
+            .SessionsChanged(&TypedEventHandler::new(move |_, _| {
+                md_sessions.store(true, Ordering::Release);
+                n_sessions.notify_one();
+                Ok(())
+            }))
+            .map_err(|e| format!("SMTC SessionsChanged subscribe failed: {e}"))?;
+
+        let n_current = Arc::clone(notify);
+        let md_current = Arc::clone(media_dirty);
+        let current_token =
+            match manager.CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {
+                md_current.store(true, Ordering::Release);
+                n_current.notify_one();
+                Ok(())
+            })) {
+                Ok(token) => token,
+                Err(e) => {
+                    let _ = manager.RemoveSessionsChanged(sessions_token);
+                    return Err(format!("SMTC CurrentSessionChanged subscribe failed: {e}"));
+                }
+            };
+
+        Ok(Self {
+            manager,
+            sessions_token,
+            current_token,
+        })
+    }
+}
+
+impl Drop for ManagerSubscription {
+    fn drop(&mut self) {
+        let _ = self.manager.RemoveSessionsChanged(self.sessions_token);
+        let _ = self.manager.RemoveCurrentSessionChanged(self.current_token);
+    }
+}
+
 async fn run_smtc_loop(tx: watch::Sender<MediaState>) -> Result<(), String> {
     let manager = SmtcManager::RequestAsync()
         .map_err(|e| format!("SMTC RequestAsync failed: {e}"))?
@@ -110,31 +167,13 @@ async fn run_smtc_loop(tx: watch::Sender<MediaState>) -> Result<(), String> {
     let notify = Arc::new(Notify::new());
     let media_dirty = Arc::new(AtomicBool::new(true));
 
-    let n_sessions = Arc::clone(&notify);
-    let md_sessions = Arc::clone(&media_dirty);
-    let _sessions_token = manager
-        .SessionsChanged(&TypedEventHandler::new(move |_, _| {
-            md_sessions.store(true, Ordering::Release);
-            n_sessions.notify_one();
-            Ok(())
-        }))
-        .map_err(|e| format!("SMTC SessionsChanged subscribe failed: {e}"))?;
-
-    let n_current = Arc::clone(&notify);
-    let md_current = Arc::clone(&media_dirty);
-    let _current_token = manager
-        .CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {
-            md_current.store(true, Ordering::Release);
-            n_current.notify_one();
-            Ok(())
-        }))
-        .map_err(|e| format!("SMTC CurrentSessionChanged subscribe failed: {e}"))?;
+    let manager_sub = ManagerSubscription::attach(manager, &notify, &media_dirty)?;
 
     let mut active_sub: Option<SessionSubscription> = None;
     let mut cached_track: Option<TrackInfo> = None;
 
     loop {
-        if let Some((session, source_id)) = pick_preferred_session(&manager) {
+        if let Some((session, source_id)) = pick_preferred_session(&manager_sub.manager) {
             let needs_rebind = active_sub
                 .as_ref()
                 .map(|sub| sub.source_id != source_id)
@@ -294,12 +333,29 @@ async fn read_session_state(
                     if title.trim().is_empty() && artist.trim().is_empty() {
                         None
                     } else {
+                        let prev_same_accent = cached_track.as_ref().and_then(|prev| {
+                            if prev.title.eq_ignore_ascii_case(&title)
+                                && prev.artist.eq_ignore_ascii_case(&artist)
+                            {
+                                prev.accent_color.clone()
+                            } else {
+                                None
+                            }
+                        });
+                        let accent_color = tokio::task::spawn_blocking(move || {
+                            read_thumbnail_accent_color_sync(&props)
+                        })
+                        .await
+                        .ok()
+                        .flatten()
+                        .or(prev_same_accent);
                         Some(TrackInfo {
                             title,
                             artist,
                             album,
                             duration_ms,
                             source_app,
+                            accent_color,
                         })
                     }
                 }
@@ -320,6 +376,27 @@ async fn read_session_state(
         anchor_timestamp_ms: now_unix_ms(),
         provider: "windows-smtc".to_string(),
     }
+}
+
+const MAX_THUMBNAIL_BYTES: usize = 4 * 1024 * 1024;
+
+fn read_thumbnail_accent_color_sync(props: &SmtcMediaProps) -> Option<String> {
+    let thumb_ref = props.Thumbnail().ok()?;
+    let stream = thumb_ref.OpenReadAsync().ok()?.join().ok()?;
+    let size = stream.Size().ok()? as usize;
+    if size == 0 || size > MAX_THUMBNAIL_BYTES {
+        return None;
+    }
+
+    let reader = DataReader::CreateDataReader(&stream).ok()?;
+    let loaded = reader.LoadAsync(size as u32).ok()?.join().ok()? as usize;
+    if loaded == 0 {
+        return None;
+    }
+
+    let mut bytes = vec![0u8; loaded];
+    reader.ReadBytes(&mut bytes).ok()?;
+    extract_accent_color_hex(&bytes)
 }
 
 /// Returns the current system UTC time in Windows FILETIME 100ns ticks.

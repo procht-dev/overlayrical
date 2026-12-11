@@ -1,0 +1,158 @@
+import { memo, useEffect, useRef, useState } from "react";
+import type { MediaState } from "../types/media";
+import type { ProgressBarSettings, TextAlignment } from "../types/settings";
+import { computeEffectivePositionMs } from "../utils/lyricsSync";
+import {
+  computeProgressRatio,
+  formatCountdown,
+  formatElapsed,
+} from "../utils/timeFormat";
+
+interface ProgressBarProps {
+  media: MediaState;
+  config: ProgressBarSettings;
+  alignment: TextAlignment;
+  opacity: number;
+  accentColor: string;
+  compact?: boolean;
+  isLocked: boolean;
+  /** Pauses timer ticks when overlay is hidden via tray or blacklisted app */
+  isHidden?: boolean;
+}
+
+const PREVIEW_POS_MS = 83_000;
+const PREVIEW_DUR_MS = 238_000;
+
+export const ProgressBar = memo(function ProgressBar({
+  media,
+  config,
+  alignment,
+  opacity,
+  accentColor,
+  compact = false,
+  isLocked,
+  isHidden = false,
+}: ProgressBarProps) {
+  const anyEnabled = config.showLine || config.showTimer || config.showCountdown;
+  const durationMs = media.track?.durationMs ?? 0;
+  const hasActiveTrack = Boolean(media.track && media.status !== "stopped");
+
+  const [posMs, setPosMs] = useState<number>(() =>
+    computeEffectivePositionMs(media, Date.now(), 0),
+  );
+  const anchorRef = useRef<{ basePosMs: number; capturedAtPerfMs: number }>({
+    basePosMs: 0,
+    capturedAtPerfMs: performance.now(),
+  });
+  const lastSecRef = useRef<number>(-1);
+
+  useEffect(() => {
+    if (!anyEnabled || isHidden) return;
+    const current = computeEffectivePositionMs(media, Date.now(), 0);
+    anchorRef.current = {
+      basePosMs: current,
+      capturedAtPerfMs: performance.now(),
+    };
+    lastSecRef.current = Math.floor(current / 1000);
+    setPosMs(current);
+  }, [media, anyEnabled, isHidden]);
+
+  useEffect(() => {
+    if (
+      !anyEnabled ||
+      isHidden ||
+      !hasActiveTrack ||
+      media.status !== "playing" ||
+      durationMs <= 0
+    ) {
+      return;
+    }
+
+    const intervalMs = config.showLine ? 250 : 500;
+    const id = window.setInterval(() => {
+      const { basePosMs, capturedAtPerfMs } = anchorRef.current;
+      const elapsed = Math.max(0, performance.now() - capturedAtPerfMs);
+      const next = Math.min(durationMs, basePosMs + elapsed);
+
+      if (config.showLine) {
+        setPosMs(next);
+      } else {
+        const nextSec = Math.floor(next / 1000);
+        if (nextSec !== lastSecRef.current) {
+          lastSecRef.current = nextSec;
+          setPosMs(next);
+        }
+      }
+    }, intervalMs);
+
+    return () => window.clearInterval(id);
+  }, [anyEnabled, isHidden, hasActiveTrack, media.status, durationMs, config.showLine]);
+
+  if (!anyEnabled) {
+    return null;
+  }
+
+  if (!hasActiveTrack) {
+    if (isLocked) return null;
+  } else if (durationMs <= 0) {
+    return null;
+  }
+
+  const displayPosMs = hasActiveTrack ? posMs : PREVIEW_POS_MS;
+  const displayDurMs = hasActiveTrack ? durationMs : PREVIEW_DUR_MS;
+  const ratio = computeProgressRatio(displayPosMs, displayDurMs);
+
+  const alignItems =
+    alignment === "left"
+      ? "items-start"
+      : alignment === "right"
+        ? "items-end"
+        : "items-center";
+
+  const justifyLabels =
+    config.showTimer && config.showCountdown
+      ? "justify-between"
+      : alignment === "left"
+        ? "justify-start"
+        : alignment === "right"
+          ? "justify-end"
+          : "justify-center";
+
+  return (
+    <div
+      className={`flex w-full shrink-0 flex-col ${compact ? "gap-0.5 px-2" : "gap-1 px-4"} ${alignItems}`}
+      style={{ opacity: Math.max(0.3, opacity * 0.88) }}
+    >
+      <div className={`flex w-full flex-col ${compact ? "max-w-full gap-0.5" : "max-w-md gap-1"}`}>
+        {config.showLine && (
+          <div
+            className={`${compact ? "h-0.5" : "h-1"} w-full overflow-hidden rounded-full bg-white/20 shadow-[0_1px_4px_rgba(0,0,0,0.85)]`}
+          >
+            <div
+              className="h-full w-full origin-left rounded-full transition-transform duration-250 ease-linear will-change-transform"
+              style={{
+                transform: `scaleX(${ratio.toFixed(4)})`,
+                backgroundColor: accentColor,
+              }}
+            />
+          </div>
+        )}
+
+        {(config.showTimer || config.showCountdown) && (
+          <div
+            className={`lyric-shadow-muted flex w-full items-center gap-3 font-mono ${compact ? "text-[9px] leading-none" : "text-[11px]"} font-medium tabular-nums tracking-tight text-white/85 ${justifyLabels}`}
+          >
+            {config.showTimer && (
+              <span>
+                {formatElapsed(displayPosMs)} / {formatElapsed(displayDurMs)}
+              </span>
+            )}
+            {config.showCountdown && (
+              <span>{formatCountdown(displayPosMs, displayDurMs)}</span>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+});

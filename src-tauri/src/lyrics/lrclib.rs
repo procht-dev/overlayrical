@@ -3,7 +3,7 @@ use serde::Deserialize;
 use std::time::Duration;
 
 const LRCLIB_BASE_URL: &str = "https://lrclib.net";
-const USER_AGENT: &str = "Overlayrical/0.1.0 (https://github.com/overlayrical/overlayrical)";
+const USER_AGENT: &str = "Overlayrical/0.1.1 (https://github.com/overlayrical/overlayrical)";
 
 const VARIANT_KEYWORDS: &[&str] = &[
     "remix",
@@ -61,7 +61,10 @@ impl LrclibClient {
             .user_agent(USER_AGENT)
             .timeout(Duration::from_secs(10))
             .build()
-            .expect("failed to build reqwest client");
+            .unwrap_or_else(|err| {
+                eprintln!("[overlayrical] reqwest client builder warning: {err}");
+                Client::new()
+            });
         Self {
             http,
             base_url: LRCLIB_BASE_URL.to_string(),
@@ -109,7 +112,7 @@ impl LrclibClient {
     }
 
     /// Queries `/api/get` (retrying without album name and with primary artist on 404),
-    /// then falls back to `/api/search` with smart title/artist/variant scoring.
+    /// cleaning YouTube/YouTube Music suffixes first, then falls back to `/api/search`.
     pub async fn fetch_lyrics(
         &self,
         artist: &str,
@@ -117,6 +120,10 @@ impl LrclibClient {
         album: Option<&str>,
         duration_sec: Option<u64>,
     ) -> Result<FetchOutcome, String> {
+        let (clean_artist, clean_track) = clean_media_metadata(artist, track);
+        let artist = clean_artist.as_str();
+        let track = clean_track.as_str();
+
         if let Some(record) = self.try_get_exact(artist, track, album, duration_sec).await? {
             return Ok(FetchOutcome {
                 record: Some(record),
@@ -222,6 +229,79 @@ impl LrclibClient {
         resp.json::<LrclibRecord>()
             .await
             .map_err(|e| format!("LRCLIB /api/get/{id} decode failed: {e}"))
+    }
+}
+
+/// Cleans browser/YouTube Music SMTC noise (`" - Topic"` artist suffix,
+/// `"(Official Music Video)"`, `"[MV]"`, `"(Lyrics)"`, etc.) before LRCLIB queries.
+pub fn clean_media_metadata(artist: &str, title: &str) -> (String, String) {
+    let mut clean_artist = artist.trim().to_string();
+    for suffix in [" - Topic", " - topic", " VEVO", "VEVO"] {
+        if clean_artist.ends_with(suffix) && clean_artist.len() > suffix.len() {
+            clean_artist = clean_artist[..clean_artist.len() - suffix.len()]
+                .trim()
+                .to_string();
+        }
+    }
+
+    let mut clean_title = title.trim().to_string();
+    for suffix in [" - YouTube Music", " - YouTube"] {
+        if clean_title.ends_with(suffix) && clean_title.len() > suffix.len() {
+            clean_title = clean_title[..clean_title.len() - suffix.len()]
+                .trim()
+                .to_string();
+        }
+    }
+
+    // Strip trailing bracketed/parenthetical video descriptors like (Official Music Video) / [Lyrics].
+    let noise_markers = [
+        "official music video",
+        "official video",
+        "official audio",
+        "official lyric video",
+        "official visualizer",
+        "lyric video",
+        "lyrics",
+        "music video",
+        "official mv",
+        "mv",
+        "hd",
+        "4k",
+    ];
+
+    loop {
+        let trimmed = clean_title.trim_end();
+        let stripped = strip_trailing_noise_group(trimmed, '(', ')', &noise_markers)
+            .or_else(|| strip_trailing_noise_group(trimmed, '[', ']', &noise_markers));
+        match stripped {
+            Some(next) if !next.is_empty() => clean_title = next,
+            _ => break,
+        }
+    }
+
+    (clean_artist, clean_title)
+}
+
+fn strip_trailing_noise_group(
+    s: &str,
+    open: char,
+    close: char,
+    markers: &[&str],
+) -> Option<String> {
+    if !s.ends_with(close) {
+        return None;
+    }
+    let open_idx = s.rfind(open)?;
+    if open_idx == 0 {
+        return None;
+    }
+    let inside = s[open_idx + open.len_utf8()..s.len() - close.len_utf8()]
+        .trim()
+        .to_lowercase();
+    if markers.iter().any(|m| inside == *m || inside.contains(m)) {
+        Some(s[..open_idx].trim().to_string())
+    } else {
+        None
     }
 }
 
@@ -511,5 +591,16 @@ mod tests {
         assert_eq!(extract_primary_artist("Daft Punk, Pharrell Williams"), "Daft Punk");
         assert_eq!(extract_primary_artist("Kendrick Lamar feat. SZA"), "Kendrick Lamar");
         assert_eq!(extract_primary_artist("M83"), "M83");
+    }
+
+    #[test]
+    fn cleans_youtube_music_and_video_noise() {
+        let (a, t) = clean_media_metadata("YOASOBI - Topic", "Idol (Official Music Video) [HD]");
+        assert_eq!(a, "YOASOBI");
+        assert_eq!(t, "Idol");
+
+        let (a2, t2) = clean_media_metadata("Frank Ocean", "Nights (Acoustic)");
+        assert_eq!(a2, "Frank Ocean");
+        assert_eq!(t2, "Nights (Acoustic)");
     }
 }
