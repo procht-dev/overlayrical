@@ -6,11 +6,12 @@ use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
 };
+use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_store::StoreExt;
 
 pub use self::geometry::{
-    bounds_fit_monitors, collect_monitor_rects, compute_settings_position,
-    compute_taskbar_dock_rect, MonitorRect, SavedWindowBounds,
+    bounds_fit_monitors, collect_monitor_rects, compute_settings_position, MonitorRect,
+    SavedWindowBounds,
 };
 use crate::{
     shortcut,
@@ -40,18 +41,7 @@ pub fn restore_saved_settings(app: &AppHandle) -> String {
         return DEFAULT_SHORTCUT.to_string();
     };
 
-    let dock_mode = store
-        .get("dockMode")
-        .and_then(|v| v.as_str().map(str::to_string))
-        .unwrap_or_else(|| "floating".to_string());
-
-    if dock_mode == "taskbar" {
-        let align = store
-            .get("taskbarAlign")
-            .and_then(|v| v.as_str().map(str::to_string));
-        let width = store.get("taskbarWidth").and_then(|v| v.as_f64());
-        let _ = apply_dock_mode(app.clone(), "taskbar".to_string(), align, width);
-    } else if let Some(bounds_val) = store.get("windowBounds") {
+    if let Some(bounds_val) = store.get("windowBounds") {
         if let Ok(bounds) = serde_json::from_value::<SavedWindowBounds>(bounds_val) {
             if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
                 let monitors = collect_monitor_rects(&window);
@@ -375,102 +365,6 @@ pub fn reposition_settings_window(app: AppHandle) {
 }
 
 #[tauri::command]
-pub fn apply_dock_mode(
-    app: AppHandle,
-    mode: String,
-    align: Option<String>,
-    width_logical: Option<f64>,
-) -> Result<(), String> {
-    let Some(main_win) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
-        return Ok(());
-    };
-
-    if mode == "taskbar" {
-        let scale = main_win.scale_factor().unwrap_or(1.0);
-        let (monitor_rect, work_area) = main_win
-            .current_monitor()
-            .ok()
-            .flatten()
-            .map(|m| {
-                let mp = m.position();
-                let ms = m.size();
-                let wa = m.work_area();
-                (
-                    MonitorRect {
-                        x: mp.x,
-                        y: mp.y,
-                        width: ms.width,
-                        height: ms.height,
-                    },
-                    MonitorRect {
-                        x: wa.position.x,
-                        y: wa.position.y,
-                        width: wa.size.width,
-                        height: wa.size.height,
-                    },
-                )
-            })
-            .unwrap_or((
-                MonitorRect {
-                    x: 0,
-                    y: 0,
-                    width: 1920,
-                    height: 1080,
-                },
-                MonitorRect {
-                    x: 0,
-                    y: 0,
-                    width: 1920,
-                    height: 1032,
-                },
-            ));
-
-        let strip_w = (width_logical.unwrap_or(480.0).clamp(280.0, 960.0) * scale).round() as u32;
-        let fallback_h = (44.0 * scale).round() as u32;
-        let min_w = (280.0 * scale).round() as u32;
-        let min_h = (36.0 * scale).round() as u32;
-        let rect = compute_taskbar_dock_rect(
-            monitor_rect,
-            work_area,
-            align.as_deref().unwrap_or("center"),
-            strip_w,
-            fallback_h,
-            min_w,
-            min_h,
-        );
-        let _ = main_win.set_size(PhysicalSize::new(rect.width, rect.height));
-        let _ = main_win.set_position(PhysicalPosition::new(rect.x, rect.y));
-        let _ = main_win.set_always_on_top(true);
-        reposition_settings_window(app);
-        return Ok(());
-    }
-
-    // Restore saved floating bounds when returning to "floating" mode.
-    if let Ok(store) = app.store(SETTINGS_STORE_FILE) {
-        if let Some(bounds_val) = store.get("windowBounds") {
-            if let Ok(bounds) = serde_json::from_value::<SavedWindowBounds>(bounds_val) {
-                let monitors = collect_monitor_rects(&main_win);
-                if bounds_fit_monitors(bounds.x, bounds.y, bounds.width, bounds.height, &monitors) {
-                    let _ = main_win.set_size(PhysicalSize::new(bounds.width, bounds.height));
-                    let _ = main_win.set_position(PhysicalPosition::new(bounds.x, bounds.y));
-                    reposition_settings_window(app);
-                    return Ok(());
-                }
-            }
-        }
-    }
-
-    let scale = main_win.scale_factor().unwrap_or(1.0);
-    let _ = main_win.set_size(PhysicalSize::new(
-        (720.0 * scale).round() as u32,
-        (200.0 * scale).round() as u32,
-    ));
-    let _ = main_win.center();
-    reposition_settings_window(app);
-    Ok(())
-}
-
-#[tauri::command]
 pub fn apply_window_bounds(
     app: AppHandle,
     x: i32,
@@ -500,4 +394,39 @@ pub fn get_main_window_bounds(app: AppHandle) -> Option<SavedWindowBounds> {
         width: size.width,
         height: size.height,
     })
+}
+
+/// Validates that an external link uses strict `https://` before delegating to the OS browser.
+pub fn validate_external_https_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 2048 {
+        return Err("Invalid URL length".to_string());
+    }
+    let parsed = reqwest::Url::parse(trimmed).map_err(|e| format!("Invalid URL: {e}"))?;
+    if parsed.scheme() != "https" || parsed.host_str().is_none() {
+        return Err("Only HTTPS external links are allowed".to_string());
+    }
+    Ok(parsed.to_string())
+}
+
+#[tauri::command]
+pub fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
+    let safe = validate_external_https_url(&url)?;
+    app.opener()
+        .open_url(&safe, None::<&str>)
+        .map_err(|e| format!("Failed to open browser link: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_only_https_external_urls() {
+        assert!(validate_external_https_url("https://lrclib.net").is_ok());
+        assert!(validate_external_https_url("https://github.com/procht-dev/overlayrical").is_ok());
+        assert!(validate_external_https_url("http://lrclib.net").is_err());
+        assert!(validate_external_https_url("file:///C:/Windows/System32/calc.exe").is_err());
+        assert!(validate_external_https_url("javascript:alert(1)").is_err());
+    }
 }

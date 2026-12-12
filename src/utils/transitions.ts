@@ -115,6 +115,9 @@ export interface ReelLayoutInput {
  * Computes a single FIXED viewport height for the entire track (at the current width/font/mode)
  * so the viewport NEVER animates `height` during lyric playback (zero layout reflow & zero
  * ProgressBar / flex-centering jitter).
+ *
+ * Uses the 65th-percentile measured window span rather than the worst-case single outlier so
+ * occasional long wrapped lines never leave a large empty gap above the Progress Bar.
  */
 export function computeFixedViewportHeight(input: ReelLayoutInput): number {
   const { slotHeights, slotTops, prevSlots, nextSlots, verticalPad, typicalLineHeight } = input;
@@ -129,28 +132,38 @@ export function computeFixedViewportHeight(input: ReelLayoutInput): number {
   }
 
   const realCount = slotHeights.length - 1;
-  let maxWindowH = 0;
+  const spans: number[] = [];
 
   for (let i = 1; i <= realCount; i++) {
     const start = Math.max(1, i - prevSlots);
     const end = Math.min(realCount, i + nextSlots);
+    const windowLen = end - start + 1;
+    if (realCount >= totalVisibleSlots && windowLen < totalVisibleSlots) {
+      continue;
+    }
     const span = slotTops[end] + slotHeights[end] - slotTops[start];
-    if (span > maxWindowH) {
-      maxWindowH = span;
+    if (span > 0) {
+      spans.push(span);
     }
   }
 
-  // Cap height so one unusually long 4–5 line paragraph cannot bloat the entire overlay,
-  // while still accommodating standard 1-line and 2-line wrapped lyrics comfortably.
+  if (spans.length === 0) {
+    return Math.max(
+      minH,
+      Math.ceil(typicalLineHeight * totalVisibleSlots + verticalPad * 2),
+    );
+  }
+
+  spans.sort((a, b) => a - b);
+  const p65Span = spans[Math.floor((spans.length - 1) * 0.65)];
+
+  // Cap height so tracks where most lines are multi-line paragraphs stay compact.
   const softCap =
     totalVisibleSlots === 1
-      ? typicalLineHeight * 2.15
-      : typicalLineHeight * (totalVisibleSlots + 1.1);
+      ? typicalLineHeight * 2.0
+      : typicalLineHeight * (totalVisibleSlots + 0.75);
 
-  const chosenSpan = Math.min(
-    Math.max(maxWindowH, typicalLineHeight * totalVisibleSlots),
-    softCap,
-  );
+  const chosenSpan = Math.min(p65Span, softCap);
   return Math.max(minH, Math.ceil(chosenSpan + verticalPad * 2));
 }
 

@@ -8,19 +8,19 @@ A lightweight, transparent, always-on-top, click-through desktop lyrics overlay 
 
 Overlayrical floats real-time, synced song lyrics directly over your desktop, browser, or Borderless Windowed games without getting in the way.
 
-- **Automatic Media Tracking:** Reads your active player automatically via Windows SMTC (Spotify, YouTube Music, Apple Music, browsers, VLC, and more) with zero login required—plus an optional Spotify Web API provider.
+- **Automatic Media Tracking:** Reads your active player automatically via Windows SMTC (Spotify, YouTube Music, Apple Music, browsers, VLC, and more) with zero login required.
 - **Synced Lyrics & Offline Cache:** Fetches synced lyrics from [LRCLIB](https://lrclib.net), caches played tracks locally for offline listening, and includes a built-in Lyrics Picker, custom `.lrc` paste, and per-track timing offsets.
-- **Offline Romanization:** Automatically detects and romanizes Japanese, Korean, Chinese, and Cyrillic lyrics locally (`Off`, `Subtitle`, or `Replace`).
-- **Customizable Display:** Adjust fonts (built-in, installed Windows fonts, or imported `.ttf`/`.otf`/`.woff2`), colors, album-art tinting, translucent backdrop, 7 smooth GPU lyric transitions, optional progress bar, taskbar docking strip, app blacklist, and per-app layout profiles.
+- **Offline Romanization:** Automatically detects and romanizes Japanese (MeCab/IPADIC), Korean, Chinese, and Cyrillic lyrics locally (`Off`, `Subtitle`, or `Replace`).
+- **Customizable Display:** Adjust fonts (built-in, installed Windows fonts, or imported `.ttf`/`.otf`/`.woff2`), colors, album-art tinting, translucent backdrop (with adjustable opacity, blur, inner padding, and corner radius), 7 smooth GPU lyric transitions, optional Track Info (`Title`, `Artist`, `Album`) and Progress Bar (`Line`, `Timer`, `Countdown`), app blacklist, and per-app layout profiles.
 
 ---
 
 ## Why It's Useful
 
 - **No Alt-Tabbing:** Keep lyrics readable while gaming, working, or studying—all mouse clicks pass straight through the overlay in Locked mode.
-- **Minimal Overhead:** Built on native Rust and WebView2 instead of Electron, idling near 0% CPU when paused or hidden.
+- **Minimal Overhead:** Built on native Rust and WebView2 instead of Electron, idling near 0% CPU when paused, hidden, or playing media without lyrics.
 - **Anti-Cheat Safe:** Uses standard OS-level always-on-top windows with zero DirectX/Vulkan hooking or DLL injection (run games in **Borderless Windowed** or **Windowed** mode).
-- **Works Without an Account:** Plays nicely with your existing desktop music players out of the box, and still displays previously cached lyrics when you're offline.
+- **Works Without an Account:** Connects to your existing desktop music players automatically and still shows previously cached lyrics offline.
 
 ---
 
@@ -49,3 +49,11 @@ pnpm install
 pnpm tauri dev      # Run locally in dev mode
 pnpm build:exe      # Build Windows .exe and NSIS installer
 ```
+
+---
+
+## Credits & License
+
+- Synced lyrics are powered by **[LRCLIB](https://lrclib.net)**.
+- Licensed under the **[MIT License](LICENSE)** — see **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)** for embedded open-source software and IPADIC dictionary attributions.
+- *Overlayrical is an independent open-source utility and is not affiliated with, endorsed by, or sponsored by Spotify, YouTube, Apple, or LRCLIB.*

@@ -173,6 +173,42 @@ export const AppearanceSection = memo(function AppearanceSection({
                 className="h-1.5 w-full cursor-pointer accent-sky-400"
               />
             </div>
+
+            <div>
+              <div className="mb-0.5 flex items-center justify-between">
+                <span className="text-white/65">Inner Padding</span>
+                <span className="font-mono text-sky-300">{background.padding}px</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={32}
+                step={2}
+                value={background.padding}
+                onChange={(e) =>
+                  updateBackground({ padding: Number(e.target.value) }, SLIDER_THROTTLE)
+                }
+                className="h-1.5 w-full cursor-pointer accent-sky-400"
+              />
+            </div>
+
+            <div>
+              <div className="mb-0.5 flex items-center justify-between">
+                <span className="text-white/65">Corner Radius</span>
+                <span className="font-mono text-sky-300">{background.radius}px</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={32}
+                step={2}
+                value={background.radius}
+                onChange={(e) =>
+                  updateBackground({ radius: Number(e.target.value) }, SLIDER_THROTTLE)
+                }
+                className="h-1.5 w-full cursor-pointer accent-sky-400"
+              />
+            </div>
           </div>
         )}
       </section>

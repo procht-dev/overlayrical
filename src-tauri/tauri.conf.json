@@ -18,7 +18,7 @@
         "width": 720,
         "height": 200,
         "minWidth": 280,
-        "minHeight": 36,
+        "minHeight": 72,
         "transparent": true,
         "decorations": false,
         "alwaysOnTop": true,

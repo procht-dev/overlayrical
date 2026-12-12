@@ -13,6 +13,7 @@ import { EditChrome } from "./components/EditChrome";
 import { LyricDisplay } from "./components/LyricDisplay";
 import { ProgressBar } from "./components/ProgressBar";
 import { SettingsWindow } from "./components/SettingsWindow";
+import { TrackInfoBar } from "./components/TrackInfoBar";
 import { useActiveCustomFont } from "./hooks/useCustomFonts";
 import { useForegroundApp } from "./hooks/useForegroundApp";
 import { useLyricSync } from "./hooks/useLyricSync";
@@ -48,21 +49,15 @@ function MainOverlay() {
     [settings, status.isLocked, foreground?.processName],
   );
 
-  // Dynamically apply per-app window bounds / dock mode when switching apps in Locked mode,
-  // and cleanly restore base layout whenever returning to base or unlocking into Edit Mode.
+  // Dynamically apply per-app window bounds when switching apps in Locked mode,
+  // and cleanly restore base bounds whenever returning to base or unlocking into Edit Mode.
   const lastProfileKeyRef = useRef<string>("__base__");
   useEffect(() => {
     const targetKey = status.isLocked ? (activeProfileApp ?? "__base__") : "__base__";
     if (targetKey === lastProfileKeyRef.current) return;
     lastProfileKeyRef.current = targetKey;
 
-    if (effectiveSettings.dockMode === "taskbar") {
-      void invoke("apply_dock_mode", {
-        mode: "taskbar",
-        align: effectiveSettings.taskbarAlign,
-        widthLogical: effectiveSettings.taskbarWidth,
-      }).catch(() => {});
-    } else if (effectiveSettings.windowBounds) {
+    if (effectiveSettings.windowBounds) {
       const b = effectiveSettings.windowBounds;
       void invoke("apply_window_bounds", {
         x: b.x,
@@ -70,21 +65,8 @@ function MainOverlay() {
         width: b.width,
         height: b.height,
       }).catch(() => {});
-    } else {
-      void invoke("apply_dock_mode", {
-        mode: "floating",
-        align: null,
-        widthLogical: null,
-      }).catch(() => {});
     }
-  }, [
-    status.isLocked,
-    activeProfileApp,
-    effectiveSettings.dockMode,
-    effectiveSettings.taskbarAlign,
-    effectiveSettings.taskbarWidth,
-    effectiveSettings.windowBounds,
-  ]);
+  }, [status.isLocked, activeProfileApp, effectiveSettings.windowBounds]);
 
   useActiveCustomFont(effectiveSettings.font);
 
@@ -107,10 +89,25 @@ function MainOverlay() {
     }
   }, [status.isLocked, media.status, lyrics.trackKey]);
 
+  const hasDisplayableLyrics =
+    Boolean(media.track) &&
+    media.status !== "stopped" &&
+    ((lyrics.status === "synced" && lyrics.lines.length > 0) ||
+      (lyrics.status === "instrumental" && effectiveSettings.showInstrumental) ||
+      (lyrics.status === "plain" &&
+        effectiveSettings.plainLyricsMode === "show" &&
+        Boolean(lyrics.plainLyrics?.trim())));
+
   const isNotActivelyPlaying = !media.track || media.status !== "playing";
+
+  // In Locked mode, hide the entire overlay (including Progress Bar, Track Info, and backdrop)
+  // whenever the foreground app is blacklisted, playback is idle (if enabled), or the active
+  // media has no displayable lyrics (e.g., regular YouTube videos).
   const hideLockedOverlay =
     status.isLocked &&
-    (isBlacklisted || (effectiveSettings.hideWhenNotPlaying && isNotActivelyPlaying));
+    (isBlacklisted ||
+      !hasDisplayableLyrics ||
+      (effectiveSettings.hideWhenNotPlaying && isNotActivelyPlaying));
   const isOverlayHidden = !status.isVisible || hideLockedOverlay;
 
   const totalOffsetMs = effectiveSettings.offsetMs + (lyrics.trackOffsetMs ?? 0);
@@ -120,8 +117,6 @@ function MainOverlay() {
     effectiveSettings.theme.albumArtTint && media.track?.accentColor
       ? media.track.accentColor
       : effectiveSettings.theme.activeColor;
-
-  const isTaskbarStrip = effectiveSettings.dockMode === "taskbar";
 
   const handleOpenPanel = useCallback(
     (tab: SettingsTab) => {
@@ -138,6 +133,18 @@ function MainOverlay() {
     void hideOverlay();
   }, [hideOverlay]);
 
+  const trackInfoElement = (
+    <TrackInfoBar
+      media={media}
+      config={effectiveSettings.trackInfo}
+      alignment={effectiveSettings.alignment}
+      font={effectiveSettings.font}
+      opacity={effectiveSettings.opacity}
+      accentColor={accentColor}
+      isLocked={status.isLocked}
+    />
+  );
+
   const progressElement = (
     <ProgressBar
       media={media}
@@ -145,20 +152,13 @@ function MainOverlay() {
       alignment={effectiveSettings.alignment}
       opacity={effectiveSettings.opacity}
       accentColor={accentColor}
-      compact={isTaskbarStrip}
       isLocked={status.isLocked}
       isHidden={isOverlayHidden}
     />
   );
 
   const bg = effectiveSettings.background;
-  const hasVisibleContent =
-    !status.isLocked ||
-    (Boolean(media.track) &&
-      media.status !== "stopped" &&
-      (lyrics.status === "synced" ||
-        (lyrics.status === "instrumental" && effectiveSettings.showInstrumental) ||
-        (lyrics.status === "plain" && effectiveSettings.plainLyricsMode === "show")));
+  const hasVisibleContent = !status.isLocked || hasDisplayableLyrics;
 
   const bgStyle = useMemo<CSSProperties | undefined>(
     () =>
@@ -166,18 +166,22 @@ function MainOverlay() {
         ? {
             backgroundColor: hexToRgba(bg.color, bg.opacity),
             borderRadius: `${bg.radius}px`,
+            padding: `${bg.padding}px`,
           }
         : undefined,
-    [bg.enabled, bg.color, bg.opacity, bg.radius, hasVisibleContent],
+    [bg.enabled, bg.color, bg.opacity, bg.radius, bg.padding, hasVisibleContent],
   );
 
   const content = (
     <div
-      className={`flex w-full flex-col items-center justify-center ${
-        isTaskbarStrip ? "gap-0.5 py-0.5" : "gap-2 py-2"
-      } transition-colors duration-300 ${bg.enabled && bg.blur && hasVisibleContent ? "backdrop-blur-md" : ""}`}
+      className={`flex max-h-full min-h-0 w-full flex-col items-center gap-1.5 overflow-hidden ${
+        bg.enabled && hasVisibleContent ? "" : "py-1"
+      } transition-colors duration-300 ${
+        bg.enabled && bg.blur && hasVisibleContent ? "backdrop-blur-md" : ""
+      }`}
       style={bgStyle}
     >
+      {effectiveSettings.trackInfo.position === "top" && trackInfoElement}
       {effectiveSettings.progressBar.position === "top" && progressElement}
       <LyricDisplay
         media={media}
@@ -188,15 +192,14 @@ function MainOverlay() {
         previewStep={previewStep}
       />
       {effectiveSettings.progressBar.position === "bottom" && progressElement}
+      {effectiveSettings.trackInfo.position === "bottom" && trackInfoElement}
     </div>
   );
 
   if (status.isLocked) {
     return (
       <main
-        className={`flex h-full w-full items-center justify-center bg-transparent ${
-          isTaskbarStrip ? "px-1" : "px-2"
-        } transition-all duration-300 ease-in-out ${
+        className={`flex h-full w-full items-center justify-center overflow-hidden bg-transparent px-2 transition-all duration-300 ease-in-out ${
           hideLockedOverlay
             ? "translate-y-1.5 opacity-0"
             : "translate-y-0 opacity-100"
@@ -208,10 +211,9 @@ function MainOverlay() {
   }
 
   return (
-    <main className={`h-full w-full bg-transparent ${isTaskbarStrip ? "p-0" : "p-1"}`}>
+    <main className="h-full w-full bg-transparent p-1">
       <EditChrome
         status={status}
-        isTaskbarStrip={isTaskbarStrip}
         actionError={actionError}
         onOpenPanel={handleOpenPanel}
         onLock={handleLock}

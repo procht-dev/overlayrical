@@ -9,15 +9,7 @@ use tokio::sync::watch;
 
 use crate::{
     lyrics::{LyricsCandidateSummary, LyricsPayload, LyricsService, EVENT_LYRICS_UPDATED},
-    media::{
-        create_provider, default_provider_id,
-        spotify::{
-            load_saved_auth, login_with_pkce, save_auth_async, SpotifyAuthData, SpotifyAuthStatus,
-            EVENT_SPOTIFY_AUTH_CHANGED,
-        },
-        MediaState, PlaybackStatus, EVENT_MEDIA_STATE_CHANGED, PROVIDER_SPOTIFY_API,
-        PROVIDER_WINDOWS_SMTC,
-    },
+    media::{create_provider, MediaState, PlaybackStatus, EVENT_MEDIA_STATE_CHANGED},
     state::{
         emit_to_active_windows, lock_or_recover, read_or_recover, write_or_recover,
         SETTINGS_STORE_FILE,
@@ -25,18 +17,15 @@ use crate::{
 };
 
 const SEEK_THRESHOLD_MS: u64 = 1_500;
-const STORE_KEY_MEDIA_PROVIDER: &str = "mediaProvider";
 
-/// Managed runtime state for active media provider, lyrics service, and Spotify OAuth.
+/// Managed runtime state for the OS media watcher and lyrics service.
 pub struct MediaCoordinatorState {
     media: Arc<RwLock<MediaState>>,
     lyrics: Arc<RwLock<LyricsPayload>>,
     lyrics_service: OnceLock<Arc<LyricsService>>,
-    active_provider: Arc<RwLock<String>>,
     provider_task: Mutex<Option<JoinHandle<()>>>,
     coordinator_task: Mutex<Option<JoinHandle<()>>>,
     provider_tx: OnceLock<watch::Sender<MediaState>>,
-    spotify_auth: Arc<RwLock<Option<SpotifyAuthData>>>,
     romanize_enabled: Arc<AtomicBool>,
 }
 
@@ -52,11 +41,9 @@ impl MediaCoordinatorState {
             media: Arc::new(RwLock::new(MediaState::default())),
             lyrics: Arc::new(RwLock::new(LyricsPayload::idle())),
             lyrics_service: OnceLock::new(),
-            active_provider: Arc::new(RwLock::new(default_provider_id().to_string())),
             provider_task: Mutex::new(None),
             coordinator_task: Mutex::new(None),
             provider_tx: OnceLock::new(),
-            spotify_auth: Arc::new(RwLock::new(None)),
             romanize_enabled: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -77,7 +64,7 @@ impl MediaCoordinatorState {
     }
 }
 
-/// Initializes `LyricsService`, restores saved provider/auth, and starts the coordinator loop.
+/// Initializes `LyricsService` and starts the OS media provider + coordinator loop.
 pub fn start_coordinator(app: &AppHandle) {
     let cache_dir = app
         .path()
@@ -86,19 +73,6 @@ pub fn start_coordinator(app: &AppHandle) {
         .map(|dir| dir.join("lyrics"));
 
     let state = app.state::<MediaCoordinatorState>();
-    let saved_auth = load_saved_auth(app);
-    *write_or_recover(&state.spotify_auth) = saved_auth;
-
-    let saved_provider = app
-        .store(SETTINGS_STORE_FILE)
-        .ok()
-        .and_then(|s| s.get(STORE_KEY_MEDIA_PROVIDER))
-        .and_then(|v| v.as_str().map(str::to_string))
-        .filter(|p| is_supported_provider(p))
-        .unwrap_or_else(|| default_provider_id().to_string());
-
-    *write_or_recover(&state.active_provider) = saved_provider.clone();
-
     let saved_romanize = app
         .store(SETTINGS_STORE_FILE)
         .ok()
@@ -132,7 +106,7 @@ pub fn start_coordinator(app: &AppHandle) {
             .lyrics_service
             .set(Arc::clone(&lyrics_service));
 
-        spawn_provider_task(&handle, &saved_provider);
+        spawn_provider_task(&handle);
 
         let mut prev_state = MediaState::default();
         let mut prev_track_key: Option<String> = None;
@@ -213,7 +187,7 @@ pub fn shutdown(app: &AppHandle) {
     }
 }
 
-fn spawn_provider_task(app: &AppHandle, provider_id: &str) {
+fn spawn_provider_task(app: &AppHandle) {
     let state = app.state::<MediaCoordinatorState>();
     let Some(tx) = state.provider_tx.get().cloned() else {
         return;
@@ -223,7 +197,7 @@ fn spawn_provider_task(app: &AppHandle, provider_id: &str) {
         prev.abort();
     }
 
-    let provider = create_provider(provider_id, app.clone(), Arc::clone(&state.spotify_auth));
+    let provider = create_provider();
     let join = tauri::async_runtime::spawn(async move {
         if let Err(err) = provider.run(tx).await {
             eprintln!(
@@ -234,17 +208,6 @@ fn spawn_provider_task(app: &AppHandle, provider_id: &str) {
     });
 
     *lock_or_recover(&state.provider_task) = Some(join);
-}
-
-fn is_supported_provider(id: &str) -> bool {
-    #[cfg(target_os = "windows")]
-    {
-        id == PROVIDER_WINDOWS_SMTC || id == PROVIDER_SPOTIFY_API
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        id == PROVIDER_SPOTIFY_API
-    }
 }
 
 /// Determines whether `next` represents a meaningful state transition worth emitting over IPC.
@@ -430,66 +393,6 @@ pub async fn set_romanization_enabled(
         emit_to_active_windows(&app, EVENT_LYRICS_UPDATED, &current);
     }
     Ok(current)
-}
-
-#[tauri::command]
-pub fn get_active_provider(state: tauri::State<'_, MediaCoordinatorState>) -> String {
-    read_or_recover(&state.active_provider).clone()
-}
-
-#[tauri::command]
-pub async fn set_media_provider(
-    app: AppHandle,
-    state: tauri::State<'_, MediaCoordinatorState>,
-    provider: String,
-) -> Result<String, String> {
-    if !is_supported_provider(&provider) {
-        return Err(format!("Media provider '{provider}' is not supported on this OS"));
-    }
-
-    *write_or_recover(&state.active_provider) = provider.clone();
-
-    let app_save = app.clone();
-    let provider_save = provider.clone();
-    let _ = tokio::task::spawn_blocking(move || {
-        if let Ok(store) = app_save.store(SETTINGS_STORE_FILE) {
-            store.set(STORE_KEY_MEDIA_PROVIDER, serde_json::json!(provider_save));
-            let _ = store.save();
-        }
-    })
-    .await;
-
-    spawn_provider_task(&app, &provider);
-    Ok(provider)
-}
-
-#[tauri::command]
-pub fn get_spotify_auth_status(
-    state: tauri::State<'_, MediaCoordinatorState>,
-) -> SpotifyAuthStatus {
-    let guard = read_or_recover(&state.spotify_auth);
-    SpotifyAuthStatus::from_auth(guard.as_ref(), None)
-}
-
-#[tauri::command]
-pub async fn start_spotify_login(
-    app: AppHandle,
-    state: tauri::State<'_, MediaCoordinatorState>,
-    client_id: String,
-) -> Result<SpotifyAuthStatus, String> {
-    login_with_pkce(&app, &client_id, &state.spotify_auth).await
-}
-
-#[tauri::command]
-pub async fn logout_spotify(
-    app: AppHandle,
-    state: tauri::State<'_, MediaCoordinatorState>,
-) -> Result<SpotifyAuthStatus, String> {
-    *write_or_recover(&state.spotify_auth) = None;
-    save_auth_async(app.clone(), None).await;
-    let status = SpotifyAuthStatus::from_auth(None, None);
-    emit_to_active_windows(&app, EVENT_SPOTIFY_AUTH_CHANGED, &status);
-    Ok(status)
 }
 
 #[cfg(test)]

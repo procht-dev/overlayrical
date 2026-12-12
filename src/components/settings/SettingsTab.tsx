@@ -3,11 +3,12 @@ import { useMediaStatus } from "../../hooks/useMediaStatus";
 import type { UpdateSettingOptions } from "../../hooks/useSettings";
 import type { OverlaySettings } from "../../types/settings";
 import { AppearanceSection } from "./AppearanceSection";
-import { DockingSection } from "./DockingSection";
 import { FontSection } from "./FontSection";
 import { LyricsTransitionSection } from "./LyricsTransitionSection";
 import { ProgressSection } from "./ProgressSection";
-import { TimingAndProviderSection } from "./TimingAndProviderSection";
+import { SupportAndAboutSection } from "./SupportAndAboutSection";
+import { TimingAndStatusSection } from "./TimingAndStatusSection";
+import { TrackInfoSection } from "./TrackInfoSection";
 
 interface SettingsTabProps {
   settings: OverlaySettings;
@@ -52,22 +53,19 @@ export const SettingsTab = memo(function SettingsTab({
         updateSetting={updateSetting}
       />
 
-      <DockingSection
-        dockMode={settings.dockMode}
-        taskbarAlign={settings.taskbarAlign}
-        taskbarWidth={settings.taskbarWidth}
-        updateSetting={updateSetting}
-      />
+      <TrackInfoSection trackInfo={settings.trackInfo} updateSetting={updateSetting} />
 
       <ProgressSection progressBar={settings.progressBar} updateSetting={updateSetting} />
 
-      <TimingAndProviderSection
+      <TimingAndStatusSection
         settings={settings}
         media={media}
         lyrics={lyrics}
         updateSetting={updateSetting}
         onSwitchToLyrics={onSwitchToLyrics}
       />
+
+      <SupportAndAboutSection />
     </div>
   );
 });

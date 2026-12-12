@@ -31,9 +31,9 @@ pub fn run() {
             window::get_settings_tab,
             window::set_settings_tab,
             window::reposition_settings_window,
-            window::apply_dock_mode,
             window::apply_window_bounds,
             window::get_main_window_bounds,
+            window::open_external_url,
             foreground::get_foreground_app,
             foreground::list_running_apps,
             fonts::list_system_fonts,
@@ -49,11 +49,6 @@ pub fn run() {
             coordinator::clear_lyrics_override,
             coordinator::set_track_offset,
             coordinator::set_romanization_enabled,
-            coordinator::get_active_provider,
-            coordinator::set_media_provider,
-            coordinator::get_spotify_auth_status,
-            coordinator::start_spotify_login,
-            coordinator::logout_spotify,
         ])
         .setup(|app| {
             let handle = app.handle();

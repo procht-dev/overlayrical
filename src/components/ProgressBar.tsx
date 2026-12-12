@@ -14,9 +14,8 @@ interface ProgressBarProps {
   alignment: TextAlignment;
   opacity: number;
   accentColor: string;
-  compact?: boolean;
   isLocked: boolean;
-  /** Pauses timer ticks when overlay is hidden via tray or blacklisted app */
+  /** Pauses timer ticks when overlay is hidden via tray, blacklisted app, or missing lyrics */
   isHidden?: boolean;
 }
 
@@ -29,7 +28,6 @@ export const ProgressBar = memo(function ProgressBar({
   alignment,
   opacity,
   accentColor,
-  compact = false,
   isLocked,
   isHidden = false,
 }: ProgressBarProps) {
@@ -120,14 +118,12 @@ export const ProgressBar = memo(function ProgressBar({
 
   return (
     <div
-      className={`flex w-full shrink-0 flex-col ${compact ? "gap-0.5 px-2" : "gap-1 px-4"} ${alignItems}`}
+      className={`flex w-full shrink-0 flex-col gap-1 px-3 ${alignItems}`}
       style={{ opacity: Math.max(0.3, opacity * 0.88) }}
     >
-      <div className={`flex w-full flex-col ${compact ? "max-w-full gap-0.5" : "max-w-md gap-1"}`}>
+      <div className="flex w-full max-w-md flex-col gap-1">
         {config.showLine && (
-          <div
-            className={`${compact ? "h-0.5" : "h-1"} w-full overflow-hidden rounded-full bg-white/20 shadow-[0_1px_4px_rgba(0,0,0,0.85)]`}
-          >
+          <div className="h-1 w-full overflow-hidden rounded-full bg-white/20 shadow-[0_1px_4px_rgba(0,0,0,0.85)]">
             <div
               className="h-full w-full origin-left rounded-full transition-transform duration-250 ease-linear will-change-transform"
               style={{
@@ -140,7 +136,7 @@ export const ProgressBar = memo(function ProgressBar({
 
         {(config.showTimer || config.showCountdown) && (
           <div
-            className={`lyric-shadow-muted flex w-full items-center gap-3 font-mono ${compact ? "text-[9px] leading-none" : "text-[11px]"} font-medium tabular-nums tracking-tight text-white/85 ${justifyLabels}`}
+            className={`lyric-shadow-muted flex w-full items-center gap-3 font-mono text-[11px] font-medium tabular-nums tracking-tight text-white/85 ${justifyLabels}`}
           >
             {config.showTimer && (
               <span>

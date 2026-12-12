@@ -1,25 +1,20 @@
 pub mod color;
 #[cfg(target_os = "windows")]
 pub mod smtc;
-pub mod spotify;
 
 use serde::{Deserialize, Serialize};
 use std::{
     future::Future,
     pin::Pin,
-    sync::{Arc, RwLock},
     time::{SystemTime, UNIX_EPOCH},
 };
-use tauri::AppHandle;
 use tokio::sync::watch;
-
-use self::spotify::{SpotifyAuthData, SpotifyProvider};
 
 /// Tauri event emitted when track metadata, playback status, or seek position changes.
 pub const EVENT_MEDIA_STATE_CHANGED: &str = "media://state-changed";
 
+#[cfg(target_os = "windows")]
 pub const PROVIDER_WINDOWS_SMTC: &str = "windows-smtc";
-pub const PROVIDER_SPOTIFY_API: &str = "spotify-api";
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -81,11 +76,35 @@ impl Default for MediaState {
     }
 }
 
-/// Provider abstraction allowing OS-native media watchers (Windows SMTC) and
-/// remote APIs (Spotify PKCE) to be swapped without touching the UI.
+/// Provider abstraction allowing OS-native media watchers (Windows SMTC, future MPRIS/MediaRemote)
+/// to be swapped without touching the UI.
 pub trait MediaProvider: Send + Sync {
     fn name(&self) -> &'static str;
     fn run<'a>(&'a self, tx: watch::Sender<MediaState>) -> BoxFuture<'a, Result<(), String>>;
+}
+
+#[cfg(not(target_os = "windows"))]
+struct UnsupportedOsProvider;
+
+#[cfg(not(target_os = "windows"))]
+impl MediaProvider for UnsupportedOsProvider {
+    fn name(&self) -> &'static str {
+        "unsupported"
+    }
+
+    fn run<'a>(&'a self, tx: watch::Sender<MediaState>) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            let _ = tx.send(MediaState {
+                track: None,
+                status: PlaybackStatus::Stopped,
+                position_ms: 0,
+                anchor_timestamp_ms: now_unix_ms(),
+                provider: "unsupported".to_string(),
+            });
+            std::future::pending::<()>().await;
+            Ok(())
+        })
+    }
 }
 
 /// Returns current Unix epoch time in milliseconds.
@@ -96,35 +115,16 @@ pub fn now_unix_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Returns the default provider identifier for the current OS.
-pub fn default_provider_id() -> &'static str {
+/// Instantiates the OS-native media provider for the current platform.
+pub fn create_provider() -> Box<dyn MediaProvider> {
     #[cfg(target_os = "windows")]
     {
-        PROVIDER_WINDOWS_SMTC
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        PROVIDER_SPOTIFY_API
-    }
-}
-
-/// Instantiates the requested media provider (`"windows-smtc"` or `"spotify-api"`).
-pub fn create_provider(
-    provider_id: &str,
-    app: AppHandle,
-    spotify_auth: Arc<RwLock<Option<SpotifyAuthData>>>,
-) -> Box<dyn MediaProvider> {
-    if provider_id == PROVIDER_SPOTIFY_API {
-        return Box::new(SpotifyProvider::new(app, spotify_auth));
-    }
-
-    #[cfg(target_os = "windows")]
-    {
+        let _ = PROVIDER_WINDOWS_SMTC;
         Box::new(smtc::SmtcProvider::new())
     }
     #[cfg(not(target_os = "windows"))]
     {
-        Box::new(SpotifyProvider::new(app, spotify_auth))
+        Box::new(UnsupportedOsProvider)
     }
 }
 

@@ -58,18 +58,15 @@ export const AppsTab = memo(function AppsTab({ settings, updateSetting }: AppsTa
     if (!proc) return;
 
     let liveBounds = settings.windowBounds;
-    if (settings.dockMode === "floating") {
-      try {
-        const fetched = await invoke<WindowBounds | null>("get_main_window_bounds");
-        if (fetched) liveBounds = fetched;
-      } catch {
-        // Fallback to synced settings.windowBounds
-      }
+    try {
+      const fetched = await invoke<WindowBounds | null>("get_main_window_bounds");
+      if (fetched) liveBounds = fetched;
+    } catch {
+      // Fallback to synced settings.windowBounds
     }
 
     const profile: AppProfileOverride = {
       windowBounds: liveBounds,
-      dockMode: settings.dockMode,
       fontSize: settings.fontSize,
       opacity: settings.opacity,
       alignment: settings.alignment,
@@ -166,8 +163,8 @@ export const AppsTab = memo(function AppsTab({ settings, updateSetting }: AppsTa
           </button>
         </div>
         <p className="text-[9px] text-white/45">
-          Layout profiles capture your current overlay position, dock mode, font size, opacity,
-          alignment, and line mode for that app.
+          Layout profiles capture your current overlay position, font size, opacity, alignment,
+          and line mode for that app.
         </p>
       </section>
 
@@ -221,8 +218,8 @@ export const AppsTab = memo(function AppsTab({ settings, updateSetting }: AppsTa
                 <div className="min-w-0">
                   <p className="truncate font-mono font-medium text-sky-200">{proc}</p>
                   <p className="truncate text-[9px] text-white/50">
-                    {prof.dockMode ?? "floating"} • {prof.fontSize ?? settings.fontSize}px •{" "}
-                    {prof.alignment ?? "center"} • {prof.contextLineMode ?? "both"}
+                    {prof.fontSize ?? settings.fontSize}px • {prof.alignment ?? "center"} •{" "}
+                    {prof.contextLineMode ?? "both"}
                   </p>
                 </div>
                 <button

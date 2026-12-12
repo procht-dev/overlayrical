@@ -2892,15 +2892,12 @@ dependencies = [
 name = "overlayrical"
 version = "1.0.0"
 dependencies = [
- "base64 0.22.1",
  "image",
  "lindera",
  "pinyin",
- "rand",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
- "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-global-shortcut",

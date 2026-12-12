@@ -26,12 +26,8 @@ export const LyricDisplay = memo(function LyricDisplay({
   previewStep = 0,
 }: LyricDisplayProps) {
   const alignClass = ALIGN_CLASS[settings.alignment];
-  const isTaskbarStrip = settings.dockMode === "taskbar";
 
-  const fontFamily = useMemo(
-    () => resolveFontFamilyCss(settings.font),
-    [settings.font],
-  );
+  const fontFamily = useMemo(() => resolveFontFamilyCss(settings.font), [settings.font]);
 
   const activeColor =
     settings.theme.albumArtTint && media.track?.accentColor
@@ -59,19 +55,17 @@ export const LyricDisplay = memo(function LyricDisplay({
     [settings.theme.outlineColor, settings.theme.outlineWidth],
   );
 
-  const effectiveFontSize = isTaskbarStrip
-    ? Math.min(settings.fontSize, 17)
-    : settings.fontSize;
+  const effectiveFontSize = settings.fontSize;
 
   const activeStyle = useMemo<CSSProperties>(
     () => ({
       fontSize: `${effectiveFontSize}px`,
-      lineHeight: isTaskbarStrip ? 1.15 : 1.26,
+      lineHeight: 1.26,
       color: activeColor,
       opacity: settings.opacity,
       textShadow: activeShadow,
     }),
-    [effectiveFontSize, isTaskbarStrip, activeColor, settings.opacity, activeShadow],
+    [effectiveFontSize, activeColor, settings.opacity, activeShadow],
   );
 
   const plainLines = useMemo(() => {
@@ -103,7 +97,6 @@ export const LyricDisplay = memo(function LyricDisplay({
         activeIndex={demoIndex}
         isPaused={false}
         settings={settings}
-        isTaskbarStrip={isTaskbarStrip}
         effectiveFontSize={effectiveFontSize}
         fontFamily={fontFamily}
         activeColor={activeColor}
@@ -129,7 +122,6 @@ export const LyricDisplay = memo(function LyricDisplay({
         activeIndex={effectiveIdx}
         isPaused={media.status === "paused"}
         settings={settings}
-        isTaskbarStrip={isTaskbarStrip}
         effectiveFontSize={effectiveFontSize}
         fontFamily={fontFamily}
         activeColor={activeColor}
@@ -144,7 +136,7 @@ export const LyricDisplay = memo(function LyricDisplay({
   if (lyrics.status === "instrumental") {
     if (!settings.showInstrumental) {
       return isLocked ? null : (
-        <p className="lyric-shadow-muted text-xs text-white/55" style={{ fontFamily }}>
+        <p className="lyric-shadow-muted px-3 text-xs text-white/55" style={{ fontFamily }}>
           ♪ Instrumental (hidden when locked)
         </p>
       );
@@ -165,25 +157,15 @@ export const LyricDisplay = memo(function LyricDisplay({
   if (lyrics.status === "plain" && plainLines.length > 0) {
     if (settings.plainLyricsMode === "hide") {
       return isLocked ? null : (
-        <p className="lyric-shadow-muted text-xs text-white/55" style={{ fontFamily }}>
+        <p className="lyric-shadow-muted px-3 text-xs text-white/55" style={{ fontFamily }}>
           Unsynced lyrics hidden (enable in Settings)
         </p>
       );
     }
 
-    if (isTaskbarStrip) {
-      return (
-        <div className={`flex w-full px-2 ${alignClass}`} style={{ fontFamily }}>
-          <p className="w-full truncate font-semibold" style={activeStyle}>
-            {media.track.title} — {media.track.artist} (Unsynced)
-          </p>
-        </div>
-      );
-    }
-
     return (
       <div
-        className={`lyric-scrollbar flex h-full max-h-full w-full flex-col gap-1 overflow-y-auto px-3 py-1 ${alignClass}`}
+        className={`lyric-scrollbar flex min-h-0 w-full shrink flex-col gap-1 overflow-y-auto px-3 py-1 ${alignClass}`}
         style={{ opacity: settings.opacity, fontFamily }}
       >
         {plainLines.map((line, idx) => (
@@ -224,9 +206,7 @@ export const LyricDisplay = memo(function LyricDisplay({
       <p className="w-full truncate font-semibold" style={activeStyle}>
         {media.track.title}
       </p>
-      {!isTaskbarStrip && (
-        <p className="lyric-shadow-muted text-xs text-white/70">{fallbackMsg}</p>
-      )}
+      <p className="lyric-shadow-muted text-xs text-white/70">{fallbackMsg}</p>
     </div>
   );
 });

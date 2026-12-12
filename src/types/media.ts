@@ -54,13 +54,6 @@ export interface LyricsCandidateSummary {
   previewLine: string | null;
 }
 
-export interface SpotifyAuthStatus {
-  connected: boolean;
-  clientId: string;
-  expiresAtMs: number | null;
-  error: string | null;
-}
-
 export interface ForegroundApp {
   processName: string;
   windowTitle: string;
@@ -68,5 +61,4 @@ export interface ForegroundApp {
 
 export const EVENT_MEDIA_STATE_CHANGED = "media://state-changed";
 export const EVENT_LYRICS_UPDATED = "lyrics://updated";
-export const EVENT_SPOTIFY_AUTH_CHANGED = "spotify://auth-changed";
 export const EVENT_FOREGROUND_CHANGED = "window://foreground-changed";

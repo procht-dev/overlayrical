@@ -33,7 +33,6 @@ export interface SyncedRendererProps {
   activeIndex: number;
   isPaused: boolean;
   settings: OverlaySettings;
-  isTaskbarStrip: boolean;
   effectiveFontSize: number;
   fontFamily: string;
   activeColor: string;

@@ -45,7 +45,7 @@ pub fn bounds_fit_monitors(
     height: u32,
     monitors: &[MonitorRect],
 ) -> bool {
-    if width < 240 || height < 32 {
+    if width < 240 || height < 64 {
         return false;
     }
     if monitors.is_empty() {
@@ -116,62 +116,6 @@ pub fn compute_settings_position(
     (clamped_x, clamped_y)
 }
 
-/// Computes a sleek horizontal strip rectangle snapped inside the Windows taskbar band
-/// derived from the difference between `monitor_rect` and `work_area`.
-/// Falls back cleanly to a bottom-edge strip if the taskbar is auto-hidden (`work_area == monitor_rect`).
-pub fn compute_taskbar_dock_rect(
-    monitor_rect: MonitorRect,
-    work_area: MonitorRect,
-    align: &str,
-    strip_width_px: u32,
-    fallback_height_px: u32,
-    min_width_px: u32,
-    min_height_px: u32,
-) -> MonitorRect {
-    let m_left = monitor_rect.x;
-    let m_top = monitor_rect.y;
-    let m_right = m_left + monitor_rect.width as i32;
-    let m_bottom = m_top + monitor_rect.height as i32;
-
-    let wa_top = work_area.y;
-    let wa_bottom = wa_top + work_area.height as i32;
-
-    let bottom_bar = (m_bottom - wa_bottom).max(0) as u32;
-    let top_bar = (wa_top - m_top).max(0) as u32;
-    let min_h = min_height_px.max(36);
-
-    let (raw_y, raw_h) = if bottom_bar >= 28 {
-        (wa_bottom, bottom_bar)
-    } else if top_bar >= 28 {
-        (m_top, top_bar)
-    } else {
-        let h = fallback_height_px.max(min_h);
-        (m_bottom - h as i32, h)
-    };
-
-    let final_h = raw_h.max(min_h).min(monitor_rect.height.max(min_h));
-    let clamped_y = raw_y.clamp(m_top, (m_bottom - final_h as i32).max(m_top));
-
-    let min_w = min_width_px.max(280);
-    let max_w = monitor_rect.width.saturating_sub(24).max(min_w);
-    let safe_w = strip_width_px.clamp(min_w, max_w);
-    let margin = 12;
-
-    let x = match align {
-        "left" => m_left + margin,
-        "right" => m_right - safe_w as i32 - margin,
-        _ => m_left + ((monitor_rect.width as i32 - safe_w as i32) / 2),
-    };
-
-    let clamped_x = x.clamp(m_left, (m_right - safe_w as i32).max(m_left));
-    MonitorRect {
-        x: clamped_x,
-        y: clamped_y,
-        width: safe_w,
-        height: final_h,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,50 +131,6 @@ mod tests {
         assert!(bounds_fit_monitors(200, 200, 720, 200, &monitors));
         assert!(!bounds_fit_monitors(3000, 200, 720, 200, &monitors));
         assert!(!bounds_fit_monitors(200, 200, 100, 20, &monitors));
-    }
-
-    #[test]
-    fn computes_taskbar_dock_strip_on_bottom_and_top_taskbars() {
-        let mon = MonitorRect {
-            x: 0,
-            y: 0,
-            width: 1920,
-            height: 1080,
-        };
-        let wa_bottom = MonitorRect {
-            x: 0,
-            y: 0,
-            width: 1920,
-            height: 1032,
-        };
-        let strip = compute_taskbar_dock_rect(mon, wa_bottom, "center", 480, 44, 280, 36);
-        assert_eq!(strip.y, 1032);
-        assert_eq!(strip.height, 48);
-        assert_eq!(strip.width, 480);
-        assert_eq!(strip.x, 720);
-
-        let wa_top = MonitorRect {
-            x: 0,
-            y: 44,
-            width: 1920,
-            height: 1036,
-        };
-        let top_strip = compute_taskbar_dock_rect(mon, wa_top, "right", 400, 44, 280, 36);
-        assert_eq!(top_strip.y, 0);
-        assert_eq!(top_strip.height, 44);
-        assert_eq!(top_strip.x, 1920 - 400 - 12);
-
-        // High-DPI thin taskbar: enforces scaled min_height without overflowing off bottom edge.
-        let wa_thin = MonitorRect {
-            x: 0,
-            y: 0,
-            width: 1920,
-            height: 1044, // 36px taskbar on 150% DPI where min_height_px = 54
-        };
-        let hidpi_strip = compute_taskbar_dock_rect(mon, wa_thin, "left", 320, 66, 420, 54);
-        assert_eq!(hidpi_strip.height, 54);
-        assert_eq!(hidpi_strip.width, 420);
-        assert!(hidpi_strip.y + hidpi_strip.height as i32 <= 1080);
     }
 
     #[test]

@@ -7,9 +7,9 @@ import {
 export type TextAlignment = "left" | "center" | "right";
 export type PlainLyricsMode = "show" | "hide";
 export type ContextLineMode = "both" | "upcoming" | "previous" | "current";
-export type ProgressBarPosition = "top" | "bottom";
+export type OverlayComponentPosition = "top" | "bottom";
+export type ProgressBarPosition = OverlayComponentPosition;
 export type RomanizationMode = "off" | "subtitle" | "replace";
-export type DockMode = "floating" | "taskbar";
 
 export interface WindowBounds {
   x: number;
@@ -23,6 +23,13 @@ export interface ProgressBarSettings {
   showTimer: boolean;
   showCountdown: boolean;
   position: ProgressBarPosition;
+}
+
+export interface TrackInfoSettings {
+  showTitle: boolean;
+  showArtist: boolean;
+  showAlbum: boolean;
+  position: OverlayComponentPosition;
 }
 
 export interface ThemeSettings {
@@ -39,11 +46,11 @@ export interface BackgroundSettings {
   opacity: number;
   blur: boolean;
   radius: number;
+  padding: number;
 }
 
 export interface AppProfileOverride {
   windowBounds?: WindowBounds | null;
-  dockMode?: DockMode;
   fontSize?: number;
   opacity?: number;
   alignment?: TextAlignment;
@@ -62,12 +69,10 @@ export interface OverlaySettings {
   previousLineCount: number;
   upcomingLineCount: number;
   progressBar: ProgressBarSettings;
+  trackInfo: TrackInfoSettings;
   theme: ThemeSettings;
   background: BackgroundSettings;
   romanizationMode: RomanizationMode;
-  dockMode: DockMode;
-  taskbarAlign: TextAlignment;
-  taskbarWidth: number;
   blacklistedApps: string[];
   appProfiles: Record<string, AppProfileOverride>;
   plainLyricsMode: PlainLyricsMode;
@@ -90,6 +95,13 @@ export const DEFAULT_PROGRESS_BAR: ProgressBarSettings = {
   position: "bottom",
 };
 
+export const DEFAULT_TRACK_INFO: TrackInfoSettings = {
+  showTitle: false,
+  showArtist: false,
+  showAlbum: false,
+  position: "top",
+};
+
 export const DEFAULT_THEME: ThemeSettings = {
   activeColor: "#ffffff",
   contextColor: "#ffffff",
@@ -104,6 +116,7 @@ export const DEFAULT_BACKGROUND: BackgroundSettings = {
   opacity: 0.45,
   blur: true,
   radius: 12,
+  padding: 12,
 };
 
 export const DEFAULT_SETTINGS: OverlaySettings = {
@@ -117,12 +130,10 @@ export const DEFAULT_SETTINGS: OverlaySettings = {
   previousLineCount: 1,
   upcomingLineCount: 1,
   progressBar: DEFAULT_PROGRESS_BAR,
+  trackInfo: DEFAULT_TRACK_INFO,
   theme: DEFAULT_THEME,
   background: DEFAULT_BACKGROUND,
   romanizationMode: "off",
-  dockMode: "floating",
-  taskbarAlign: "center",
-  taskbarWidth: 480,
   blacklistedApps: [],
   appProfiles: {},
   plainLyricsMode: "show",

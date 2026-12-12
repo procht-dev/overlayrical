@@ -21,7 +21,6 @@ export const SoftFadeLyrics = memo(function SoftFadeLyrics({
   activeIndex,
   isPaused,
   settings,
-  isTaskbarStrip,
   effectiveFontSize,
   fontFamily,
   activeColor,
@@ -33,11 +32,9 @@ export const SoftFadeLyrics = memo(function SoftFadeLyrics({
   const transformOrigin = TRANSFORM_ORIGIN[settings.alignment];
 
   const showPrevious =
-    !isTaskbarStrip &&
-    (settings.contextLineMode === "both" || settings.contextLineMode === "previous");
+    settings.contextLineMode === "both" || settings.contextLineMode === "previous";
   const showUpcoming =
-    !isTaskbarStrip &&
-    (settings.contextLineMode === "both" || settings.contextLineMode === "upcoming");
+    settings.contextLineMode === "both" || settings.contextLineMode === "upcoming";
 
   const prevSlots = showPrevious ? settings.previousLineCount : 0;
   const nextSlots = showUpcoming ? settings.upcomingLineCount : 0;
@@ -46,7 +43,7 @@ export const SoftFadeLyrics = memo(function SoftFadeLyrics({
   const activeDisplay = currentLine
     ? displayTextForLine(currentLine, settings.romanizationMode)
     : "♪";
-  const showSubtitleRow = !isTaskbarStrip && settings.romanizationMode === "subtitle";
+  const showSubtitleRow = settings.romanizationMode === "subtitle";
   const activeSub =
     showSubtitleRow && currentLine?.romanized?.trim() ? currentLine.romanized.trim() : null;
 
@@ -69,7 +66,7 @@ export const SoftFadeLyrics = memo(function SoftFadeLyrics({
 
   const activeStyle: FadeStyle = {
     fontSize: `${effectiveFontSize}px`,
-    lineHeight: isTaskbarStrip ? 1.15 : 1.24,
+    lineHeight: 1.24,
     fontWeight: 700,
     color: activeColor,
     opacity: settings.opacity,
@@ -80,9 +77,7 @@ export const SoftFadeLyrics = memo(function SoftFadeLyrics({
 
   return (
     <div
-      className={`flex w-full flex-col justify-center ${
-        isTaskbarStrip ? "gap-0 px-2" : "gap-0.5 px-3 py-1"
-      } transition-opacity duration-300 ease-in-out ${alignClass} ${
+      className={`flex min-h-0 w-full shrink flex-col justify-center gap-0.5 overflow-hidden px-3 py-1 transition-opacity duration-300 ease-in-out ${alignClass} ${
         isPaused ? "opacity-75" : "opacity-100"
       }`}
       style={{ fontFamily }}
@@ -108,9 +103,7 @@ export const SoftFadeLyrics = memo(function SoftFadeLyrics({
         className={`flex w-full flex-col ${alignClass} lyric-fade-active`}
         style={activeStyle}
       >
-        <p className={`tracking-tight ${isTaskbarStrip ? "w-full truncate" : ""}`}>
-          {activeDisplay}
-        </p>
+        <p className="tracking-tight">{activeDisplay}</p>
         {activeSub && (
           <p
             className="mt-0.5 font-medium italic"

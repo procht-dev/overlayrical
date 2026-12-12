@@ -29,7 +29,6 @@ interface LyricSlotRowProps {
   text: string;
   romanized: string | null;
   showSubtitleRow: boolean;
-  isTaskbarStrip: boolean;
   alignClass: string;
   isVisible: boolean;
   withinBuffer: boolean;
@@ -45,7 +44,6 @@ const LyricSlotRow = memo(function LyricSlotRow({
   text,
   romanized,
   showSubtitleRow,
-  isTaskbarStrip,
   alignClass,
   isVisible,
   withinBuffer,
@@ -55,13 +53,11 @@ const LyricSlotRow = memo(function LyricSlotRow({
   return (
     <div
       data-in-buffer={withinBuffer ? "true" : "false"}
-      className={`lyric-reel-line flex w-full flex-col ${
-        isTaskbarStrip ? "py-0" : "py-0.5"
-      } ${alignClass}`}
+      className={`lyric-reel-line flex w-full flex-col py-0.5 ${alignClass}`}
       style={lineStyle}
       aria-hidden={!isVisible}
     >
-      <p className={`tracking-tight ${isTaskbarStrip ? "w-full truncate" : ""}`}>{text}</p>
+      <p className="tracking-tight">{text}</p>
       {showSubtitleRow && romanized && (
         <p className="mt-0.5 font-medium italic" style={subtitleStyle}>
           {romanized}
@@ -75,11 +71,11 @@ const LyricSlotRow = memo(function LyricSlotRow({
  * Continuous Pure-GPU Fixed-Viewport Lyric Reel:
  * - Pre-measures every slot's `offsetTop`/`offsetHeight` ONCE per track/width/font/mode change
  *   by reading `trackRef.current.children` directly (zero per-slot inline ref callbacks).
- * - Keeps viewport height 100% FIXED during playback (zero `height` animation, zero layout
- *   reflow, zero ResizeObserver self-cancellation, zero ProgressBar vertical jitter).
- * - Watches ONLY width (`inlineSize`) on a static outer wrapper.
- * - Uses constant `fontWeight: 700` and stable `translate3d(0,0,0) scale(...)` GPU layers on
- *   the small visible buffer so every consecutive line glides identically without text twitching.
+ * - Keeps viewport height FIXED during playback (zero `height` animation, zero layout reflow),
+ *   while flexing cleanly inside `max-h-full` when the user resizes the Edit Mode window smaller
+ *   so top lyrics never clip under the Edit Mode bar and auxiliary bars never disappear.
+ * - Omits romanization subtitle height budget on tracks without romanized text so English/Latin
+ *   songs never get a dead gap above the Progress Bar when Romanization is set to Subtitle.
  */
 export const SyncedLyricReel = memo(function SyncedLyricReel({
   trackKey,
@@ -87,7 +83,6 @@ export const SyncedLyricReel = memo(function SyncedLyricReel({
   activeIndex,
   isPaused,
   settings,
-  isTaskbarStrip,
   effectiveFontSize,
   fontFamily,
   activeColor,
@@ -99,15 +94,13 @@ export const SyncedLyricReel = memo(function SyncedLyricReel({
   const transformOrigin = TRANSFORM_ORIGIN[settings.alignment];
 
   const showPrevious =
-    !isTaskbarStrip &&
-    (settings.contextLineMode === "both" || settings.contextLineMode === "previous");
+    settings.contextLineMode === "both" || settings.contextLineMode === "previous";
   const showUpcoming =
-    !isTaskbarStrip &&
-    (settings.contextLineMode === "both" || settings.contextLineMode === "upcoming");
+    settings.contextLineMode === "both" || settings.contextLineMode === "upcoming";
 
   const prevSlots = showPrevious ? settings.previousLineCount : 0;
   const nextSlots = showUpcoming ? settings.upcomingLineCount : 0;
-  const verticalPad = isTaskbarStrip ? 2 : 8;
+  const verticalPad = 4;
 
   // Slot 0 is the virtual intro marker ("♪") shown when activeIndex === -1;
   // slots 1..=N correspond to lines[0..N].
@@ -115,45 +108,66 @@ export const SyncedLyricReel = memo(function SyncedLyricReel({
   const activeSlot = activeIndex < 0 ? 0 : Math.min(lineCount, activeIndex + 1);
   const renderRadius = Math.max(prevSlots, nextSlots) + 2;
 
-  const outerWidthRef = useRef<HTMLDivElement | null>(null);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
-  const lastWidthRef = useRef<number>(0);
+  const lastSizeRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
   const [widthTick, setWidthTick] = useState(0);
+  const [renderedHeight, setRenderedHeight] = useState<number>(0);
   const [metrics, setMetrics] = useState<CachedReelMetrics | null>(null);
 
   const prevRenderRef = useRef<{
     trackKey: string;
     activeSlot: number;
     widthTick: number;
+    renderedHeight: number;
   }>({
     trackKey,
     activeSlot,
     widthTick: 0,
+    renderedHeight: 0,
   });
 
-  // Width-only ResizeObserver on static outer wrapper — NEVER fires during vertical playback!
+  // Observe width (for text-wrap re-measurement) and externally-clamped height (when Edit Mode
+  // window shrinks smaller than desired height). Never fires during normal lyric playback!
   useEffect(() => {
-    const el = outerWidthRef.current;
+    const el = viewportRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    lastWidthRef.current = Math.round(el.getBoundingClientRect().width);
+    const rect = el.getBoundingClientRect();
+    lastSizeRef.current = {
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+    };
+    if (lastSizeRef.current.height > 0) {
+      setRenderedHeight(lastSizeRef.current.height);
+    }
 
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
       if (!entry) return;
       const nextWidth = Math.round(entry.contentRect.width);
-      if (nextWidth > 0 && nextWidth !== lastWidthRef.current) {
-        lastWidthRef.current = nextWidth;
+      const nextHeight = Math.round(entry.contentRect.height);
+
+      if (nextWidth > 0 && nextWidth !== lastSizeRef.current.width) {
+        lastSizeRef.current.width = nextWidth;
         setWidthTick((t) => t + 1);
+      }
+      if (nextHeight > 0 && nextHeight !== lastSizeRef.current.height) {
+        lastSizeRef.current.height = nextHeight;
+        setRenderedHeight(nextHeight);
       }
     });
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
 
-  const showSubtitleRow = !isTaskbarStrip && settings.romanizationMode === "subtitle";
+  const showSubtitleRow = settings.romanizationMode === "subtitle";
+  const hasAnyRomanized = useMemo(
+    () => lines.some((l) => Boolean(l.romanized?.trim())),
+    [lines],
+  );
 
   // Pre-measure all slot tops/heights ONCE when track, width, font, or layout mode changes.
-  // Intentionally omits `activeSlot` so normal lyric playback performs ZERO DOM layout reads!
+  // Intentionally omits `activeSlot` and `renderedHeight` so normal playback performs ZERO layout reads!
   useLayoutEffect(() => {
     const trackEl = trackRef.current;
     const count = lineCount + 1;
@@ -166,13 +180,11 @@ export const SyncedLyricReel = memo(function SyncedLyricReel({
       heights[i] = node ? node.offsetHeight : 0;
     }
 
-    const subtitleBudget = showSubtitleRow
-      ? Math.max(14, Math.round(effectiveFontSize * 0.56 * 1.24)) + 2
-      : 0;
-    const typicalLineHeight =
-      Math.ceil(effectiveFontSize * (isTaskbarStrip ? 1.15 : 1.24)) +
-      (isTaskbarStrip ? 0 : 4) +
-      subtitleBudget;
+    const subtitleBudget =
+      showSubtitleRow && hasAnyRomanized
+        ? Math.max(14, Math.round(effectiveFontSize * 0.56 * 1.24)) + 2
+        : 0;
+    const typicalLineHeight = Math.ceil(effectiveFontSize * 1.24) + 4 + subtitleBudget;
 
     const viewportHeight = computeFixedViewportHeight({
       slotHeights: heights,
@@ -192,33 +204,41 @@ export const SyncedLyricReel = memo(function SyncedLyricReel({
     settings.romanizationMode,
     prevSlots,
     nextSlots,
-    isTaskbarStrip,
     showSubtitleRow,
+    hasAnyRomanized,
     verticalPad,
     fontFamily,
     widthTick,
   ]);
 
+  const effectiveViewportHeight = metrics
+    ? renderedHeight > 0
+      ? Math.min(metrics.viewportHeight, renderedHeight)
+      : metrics.viewportHeight
+    : 0;
+
   const isTrackChange = prevRenderRef.current.trackKey !== trackKey;
   const isWidthChange = prevRenderRef.current.widthTick !== widthTick;
+  const isHeightResize = prevRenderRef.current.renderedHeight !== renderedHeight;
   const isBigJump = Math.abs(activeSlot - prevRenderRef.current.activeSlot) > 4;
   const skipTransition =
     !metrics ||
     settings.transitionStyle === "instant" ||
     isTrackChange ||
     isWidthChange ||
+    isHeightResize ||
     isBigJump;
 
   useEffect(() => {
-    prevRenderRef.current = { trackKey, activeSlot, widthTick };
-  }, [trackKey, activeSlot, widthTick]);
+    prevRenderRef.current = { trackKey, activeSlot, widthTick, renderedHeight };
+  }, [trackKey, activeSlot, widthTick, renderedHeight]);
 
   const translateY = metrics
     ? computeAnchorTranslateY(
         metrics.tops,
         metrics.heights,
         activeSlot,
-        metrics.viewportHeight,
+        effectiveViewportHeight,
         prevSlots,
         nextSlots,
         verticalPad,
@@ -254,7 +274,7 @@ export const SyncedLyricReel = memo(function SyncedLyricReel({
     return list;
   }, [lines, settings.romanizationMode]);
 
-  const lineHeight = isTaskbarStrip ? 1.15 : 1.24;
+  const lineHeight = 1.24;
 
   // Shared frozen style objects for out-of-buffer lines and subtitles so memoized rows
   // outside the visible window skip reconciliation cleanly on every line advance.
@@ -270,7 +290,7 @@ export const SyncedLyricReel = memo(function SyncedLyricReel({
       transformOrigin,
       visibility: "hidden",
     }),
-    [effectiveFontSize, lineHeight, contextColor, contextShadow, transformOrigin],
+    [effectiveFontSize, contextColor, contextShadow, transformOrigin],
   );
 
   const activeSubtitleStyle = useMemo<CSSProperties>(
@@ -297,25 +317,23 @@ export const SyncedLyricReel = memo(function SyncedLyricReel({
 
   return (
     <div
-      ref={outerWidthRef}
       data-lyric-transition={settings.transitionStyle}
       data-instant={skipTransition ? "true" : "false"}
-      className={`w-full transition-opacity duration-300 ease-in-out ${
+      className={`flex min-h-0 w-full shrink flex-col overflow-hidden transition-opacity duration-300 ease-in-out ${
         isPaused ? "opacity-75" : "opacity-100"
       }`}
       style={{ fontFamily }}
     >
       <div
-        className="relative w-full overflow-hidden"
+        ref={viewportRef}
+        className="relative min-h-0 w-full max-h-full overflow-hidden"
         style={{
           height: metrics ? `${metrics.viewportHeight}px` : undefined,
         }}
       >
         <div
           ref={trackRef}
-          className={`lyric-reel-track flex w-full flex-col ${
-            isTaskbarStrip ? "px-2" : "px-3"
-          } ${alignClass}`}
+          className={`lyric-reel-track flex w-full flex-col px-3 ${alignClass}`}
           style={{
             transform: `translate3d(0, ${translateY}px, 0)`,
           }}
@@ -332,7 +350,6 @@ export const SyncedLyricReel = memo(function SyncedLyricReel({
                   text={slot.text}
                   romanized={slot.romanized}
                   showSubtitleRow={showSubtitleRow}
-                  isTaskbarStrip={isTaskbarStrip}
                   alignClass={alignClass}
                   isVisible={false}
                   withinBuffer={false}
@@ -390,7 +407,6 @@ export const SyncedLyricReel = memo(function SyncedLyricReel({
                 text={slot.text}
                 romanized={slot.romanized}
                 showSubtitleRow={showSubtitleRow}
-                isTaskbarStrip={isTaskbarStrip}
                 alignClass={alignClass}
                 isVisible={isVisible}
                 withinBuffer={true}

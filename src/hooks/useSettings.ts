@@ -8,12 +8,14 @@ import {
   DEFAULT_PROGRESS_BAR,
   DEFAULT_SETTINGS,
   DEFAULT_THEME,
+  DEFAULT_TRACK_INFO,
   EVENT_SETTINGS_UPDATED,
   SETTINGS_STORE_FILE,
   type BackgroundSettings,
   type OverlaySettings,
   type ProgressBarSettings,
   type ThemeSettings,
+  type TrackInfoSettings,
   type WindowBounds,
 } from "../types/settings";
 import { DEFAULT_FONT, type FontSelection } from "../utils/fonts";
@@ -101,6 +103,19 @@ function normalizeTheme(value: unknown): ThemeSettings {
   };
 }
 
+function normalizeTrackInfo(value: unknown): TrackInfoSettings {
+  if (!value || typeof value !== "object") {
+    return { ...DEFAULT_TRACK_INFO };
+  }
+  const obj = value as Partial<TrackInfoSettings>;
+  return {
+    showTitle: Boolean(obj.showTitle),
+    showArtist: Boolean(obj.showArtist),
+    showAlbum: Boolean(obj.showAlbum),
+    position: obj.position === "bottom" ? "bottom" : "top",
+  };
+}
+
 function normalizeBackground(value: unknown): BackgroundSettings {
   if (!value || typeof value !== "object") {
     return { ...DEFAULT_BACKGROUND };
@@ -118,13 +133,17 @@ function normalizeBackground(value: unknown): BackgroundSettings {
       typeof obj.radius === "number" && Number.isFinite(obj.radius)
         ? Math.max(0, Math.min(32, Math.round(obj.radius)))
         : DEFAULT_BACKGROUND.radius,
+    padding:
+      typeof obj.padding === "number" && Number.isFinite(obj.padding)
+        ? Math.max(0, Math.min(32, Math.round(obj.padding)))
+        : DEFAULT_BACKGROUND.padding,
   };
 }
 
 interface UseSettingsOptions {
   /** Only the main overlay window persists windowBounds and repositions Settings on move. */
   trackWindowBounds?: boolean;
-  /** Skip saving floating windowBounds while docked to taskbar or applying a profile. */
+  /** Skip saving floating windowBounds while locked (programmatic per-app profile moves only). */
   suspendBoundsSave?: boolean;
 }
 
@@ -140,8 +159,6 @@ export function useSettings(options: UseSettingsOptions = {}) {
   const storeTimerRef = useRef<number | null>(null);
   const suspendRef = useRef(suspendBoundsSave);
   suspendRef.current = suspendBoundsSave;
-  const dockModeRef = useRef(settings.dockMode);
-  dockModeRef.current = settings.dockMode;
 
   const flushStoreWrites = useCallback(() => {
     if (storeTimerRef.current !== null) {
@@ -210,6 +227,7 @@ export function useSettings(options: UseSettingsOptions = {}) {
           DEFAULT_SETTINGS.upcomingLineCount,
         );
         restored.progressBar = normalizeProgressBar(restored.progressBar);
+        restored.trackInfo = normalizeTrackInfo(restored.trackInfo);
         restored.theme = normalizeTheme(restored.theme);
         restored.background = normalizeBackground(restored.background);
         if (typeof restored.hideWhenNotPlaying !== "boolean") {
@@ -228,9 +246,6 @@ export function useSettings(options: UseSettingsOptions = {}) {
           restored.romanizationMode !== "replace"
         ) {
           restored.romanizationMode = "off";
-        }
-        if (restored.dockMode !== "taskbar") {
-          restored.dockMode = "floating";
         }
         if (!Array.isArray(restored.blacklistedApps)) {
           restored.blacklistedApps = [];
@@ -260,6 +275,9 @@ export function useSettings(options: UseSettingsOptions = {}) {
           progressBar: event.payload.progressBar
             ? normalizeProgressBar(event.payload.progressBar)
             : prev.progressBar,
+          trackInfo: event.payload.trackInfo
+            ? normalizeTrackInfo(event.payload.trackInfo)
+            : prev.trackInfo,
           theme: event.payload.theme ? normalizeTheme(event.payload.theme) : prev.theme,
           background: event.payload.background
             ? normalizeBackground(event.payload.background)
@@ -282,12 +300,12 @@ export function useSettings(options: UseSettingsOptions = {}) {
     let active = true;
 
     const scheduleBoundsSave = () => {
-      if (!suspendRef.current && dockModeRef.current === "floating") {
+      if (!suspendRef.current) {
         if (boundsTimerRef.current !== null) {
           window.clearTimeout(boundsTimerRef.current);
         }
         boundsTimerRef.current = window.setTimeout(async () => {
-          if (!active || suspendRef.current || dockModeRef.current !== "floating") return;
+          if (!active || suspendRef.current) return;
           try {
             const [pos, size] = await Promise.all([
               appWindow.outerPosition(),
@@ -394,6 +412,7 @@ export function useSettings(options: UseSettingsOptions = {}) {
       previousLineCount: DEFAULT_SETTINGS.previousLineCount,
       upcomingLineCount: DEFAULT_SETTINGS.upcomingLineCount,
       progressBar: { ...DEFAULT_PROGRESS_BAR },
+      trackInfo: { ...DEFAULT_TRACK_INFO },
       theme: { ...DEFAULT_THEME },
       background: { ...DEFAULT_BACKGROUND },
       romanizationMode: DEFAULT_SETTINGS.romanizationMode,

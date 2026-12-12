@@ -49,7 +49,6 @@ export function resolveEffectiveSettings(
     activeProfileApp: profileApp,
     effectiveSettings: {
       ...base,
-      dockMode: override.dockMode ?? base.dockMode,
       fontSize: override.fontSize ?? base.fontSize,
       opacity: override.opacity ?? base.opacity,
       alignment: override.alignment ?? base.alignment,

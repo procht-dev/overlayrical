@@ -12,7 +12,6 @@ import type { OverlayStatus, SettingsTab } from "../types/overlay";
 
 interface EditChromeProps {
   status: OverlayStatus;
-  isTaskbarStrip?: boolean;
   actionError?: string | null;
   onOpenPanel: (tab: SettingsTab) => void;
   onLock: () => void;
@@ -43,7 +42,6 @@ function formatShortcutLabel(shortcut: string): string {
 
 export const EditChrome = memo(function EditChrome({
   status,
-  isTaskbarStrip = false,
   actionError = null,
   onOpenPanel,
   onLock,
@@ -107,25 +105,6 @@ export const EditChrome = memo(function EditChrome({
     </div>
   );
 
-  // Compact single-row edit bar when docked to the Windows taskbar so buttons never clip vertically.
-  if (isTaskbarStrip) {
-    return (
-      <div className="@container relative flex h-full w-full items-center justify-between gap-2 overflow-hidden rounded-lg border border-white/25 bg-neutral-950/85 px-2.5 text-xs text-white/85 backdrop-blur-sm">
-        <div
-          data-tauri-drag-region
-          title={actionError ?? "Taskbar Strip Edit Mode — open Settings to adjust strip alignment, width, or switch back to Floating"}
-          className="flex h-full min-w-0 flex-1 cursor-move items-center gap-1.5 overflow-hidden"
-        >
-          <GripHorizontal className="pointer-events-none h-3.5 w-3.5 shrink-0 text-sky-400" />
-          <span className="pointer-events-none truncate text-[11px] font-medium text-white/85">
-            {actionError ? actionError : "Taskbar Strip"}
-          </span>
-        </div>
-        {actionButtons}
-      </div>
-    );
-  }
-
   return (
     <div className="@container relative flex h-full w-full flex-col overflow-hidden rounded-xl border border-white/25 bg-neutral-950/50 backdrop-blur-sm">
       {/* Top Bar: sibling drag region on left, isolated interactive buttons on right */}
@@ -152,8 +131,8 @@ export const EditChrome = memo(function EditChrome({
         </div>
       )}
 
-      {/* Main Content Area */}
-      <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden px-4 py-1.5">
+      {/* Main Content Area: flex-1 min-h-0 ensures inner max-h-full never clips top lyrics under the header */}
+      <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden px-3 py-1.5">
         {children}
       </div>
 
