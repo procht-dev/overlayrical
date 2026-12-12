@@ -213,6 +213,7 @@ pub fn apply_lock_state(app: &AppHandle, locked: bool) -> Result<OverlayStatus, 
             .set_ignore_cursor_events(locked)
             .map_err(|e| format!("failed to set ignore_cursor_events: {e}"))?;
         if !locked && status.is_visible {
+            let _ = window.unminimize();
             let _ = window.set_always_on_top(true);
             let _ = window.show();
             let _ = window.set_focus();

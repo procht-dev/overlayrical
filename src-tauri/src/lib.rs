@@ -4,6 +4,7 @@ mod foreground;
 mod lyrics;
 mod media;
 mod shortcut;
+mod single_instance;
 mod state;
 mod tray;
 mod window;
@@ -14,10 +15,17 @@ use tauri::{Emitter, RunEvent};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Enforce single active instance BEFORE initializing WebView2, tray icons, or hotkeys.
+    // If another Overlayrical instance is already running, signal it to reveal Edit Mode and exit.
+    let Some(instance_guard) = single_instance::acquire() else {
+        return;
+    };
+
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .manage(instance_guard)
         .manage(OverlayState::new())
         .manage(MediaCoordinatorState::new())
         .invoke_handler(tauri::generate_handler![
@@ -68,9 +76,10 @@ pub fn run() {
                 .unwrap_or_else(|_| status.clone());
             let _ = handle.emit(state::EVENT_MODE_CHANGED, &initial_status);
 
-            // Start OS media tracking + LRCLIB lyrics coordinator + foreground watcher.
+            // Start OS media tracking + LRCLIB lyrics coordinator + foreground & single-instance watchers.
             coordinator::start_coordinator(handle);
             foreground::start_foreground_watcher(handle);
+            single_instance::start_wakeup_listener(handle);
 
             Ok(())
         })
@@ -82,6 +91,7 @@ pub fn run() {
             shortcut::unregister_all(app_handle);
             coordinator::shutdown(app_handle);
             foreground::stop_foreground_watcher();
+            single_instance::shutdown(app_handle);
         }
     });
 }
