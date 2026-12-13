@@ -1,13 +1,16 @@
 import { memo, useMemo } from "react";
 import type { MediaState } from "../types/media";
-import type { TextAlignment, TrackInfoSettings } from "../types/settings";
+import type { TextAlignment, ThemeSettings, TrackInfoSettings } from "../types/settings";
 import { resolveFontFamilyCss, type FontSelection } from "../utils/fonts";
+import { buildOutlineTextShadow } from "../utils/profiles";
 
 interface TrackInfoBarProps {
   media: MediaState;
   config: TrackInfoSettings;
   alignment: TextAlignment;
   font: FontSelection;
+  fontSize: number;
+  theme: ThemeSettings;
   opacity: number;
   accentColor: string;
   isLocked: boolean;
@@ -19,18 +22,17 @@ const ALIGN_CLASS: Record<TextAlignment, string> = {
   right: "items-end text-right",
 };
 
-export const TrackInfoBar = memo(function TrackInfoBar({
-  media,
-  config,
-  alignment,
-  font,
-  opacity,
-  accentColor,
-  isLocked,
-}: TrackInfoBarProps) {
-  const anyEnabled = config.showTitle || config.showArtist || config.showAlbum;
-  const fontFamily = useMemo(() => resolveFontFamilyCss(font), [font]);
+interface ResolvedTrackInfo {
+  titleText: string | null;
+  secondaryText: string | null;
+}
 
+function resolveTrackInfoContent(
+  media: MediaState,
+  config: TrackInfoSettings,
+  isLocked: boolean,
+): ResolvedTrackInfo | null {
+  const anyEnabled = config.showTitle || config.showArtist || config.showAlbum;
   if (!anyEnabled) {
     return null;
   }
@@ -44,7 +46,7 @@ export const TrackInfoBar = memo(function TrackInfoBar({
   const artist = hasActiveTrack ? media.track?.artist?.trim() ?? "" : "Artist Name";
   const album = hasActiveTrack ? media.track?.album?.trim() ?? "" : "Album Name";
 
-  const showTitleText = config.showTitle && title.length > 0;
+  const titleText = config.showTitle && title.length > 0 ? title : null;
   const secondaryParts: string[] = [];
   if (config.showArtist && artist.length > 0) {
     secondaryParts.push(artist);
@@ -52,31 +54,85 @@ export const TrackInfoBar = memo(function TrackInfoBar({
   if (config.showAlbum && album.length > 0) {
     secondaryParts.push(album);
   }
-  const secondaryText = secondaryParts.join(" • ");
+  const secondaryText = secondaryParts.length > 0 ? secondaryParts.join(" • ") : null;
 
-  if (!showTitleText && secondaryText.length === 0) {
+  if (!titleText && !secondaryText) {
     return null;
   }
+
+  return { titleText, secondaryText };
+}
+
+/**
+ * Pure visibility predicate shared with `App.tsx` so Top/Bottom accessory zones
+ * only allocate spacing when TrackInfoBar actually renders content.
+ */
+export function hasVisibleTrackInfo(
+  media: MediaState,
+  config: TrackInfoSettings,
+  isLocked: boolean,
+): boolean {
+  return resolveTrackInfoContent(media, config, isLocked) !== null;
+}
+
+export const TrackInfoBar = memo(function TrackInfoBar({
+  media,
+  config,
+  alignment,
+  font,
+  fontSize,
+  theme,
+  opacity,
+  accentColor,
+  isLocked,
+}: TrackInfoBarProps) {
+  const fontFamily = useMemo(() => resolveFontFamilyCss(font), [font]);
+  const textShadow = useMemo(
+    () => buildOutlineTextShadow(theme.outlineColor, theme.outlineWidth, false),
+    [theme.outlineColor, theme.outlineWidth],
+  );
+
+  const resolved = resolveTrackInfoContent(media, config, isLocked);
+  if (!resolved) {
+    return null;
+  }
+
+  const titleSizePx = Math.max(12, Math.round(fontSize * 0.58));
+  const metaSizePx = Math.max(10, Math.round(fontSize * 0.46));
 
   return (
     <div
       className={`flex w-full shrink-0 flex-col gap-0.5 px-3 ${ALIGN_CLASS[alignment]}`}
       style={{
-        opacity: Math.max(0.35, opacity * 0.9),
+        opacity: Math.max(0.35, opacity * 0.92),
         fontFamily,
       }}
     >
-      {showTitleText && (
+      {resolved.titleText && (
         <p
-          className="lyric-shadow-muted max-w-full truncate text-[13px] font-semibold leading-tight tracking-tight"
-          style={{ color: accentColor }}
+          className="max-w-full truncate font-bold tracking-tight"
+          style={{
+            fontSize: `${titleSizePx}px`,
+            lineHeight: 1.25,
+            color: accentColor,
+            textShadow,
+          }}
         >
-          {title}
+          {resolved.titleText}
         </p>
       )}
-      {secondaryText.length > 0 && (
-        <p className="lyric-shadow-muted max-w-full truncate text-[11px] font-medium leading-tight text-white/80">
-          {secondaryText}
+      {resolved.secondaryText && (
+        <p
+          className="max-w-full truncate font-medium tracking-tight"
+          style={{
+            fontSize: `${metaSizePx}px`,
+            lineHeight: 1.25,
+            color: theme.contextColor,
+            opacity: 0.82,
+            textShadow,
+          }}
+        >
+          {resolved.secondaryText}
         </p>
       )}
     </div>

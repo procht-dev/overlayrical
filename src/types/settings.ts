@@ -78,6 +78,8 @@ export interface OverlaySettings {
   plainLyricsMode: PlainLyricsMode;
   showInstrumental: boolean;
   hideWhenNotPlaying: boolean;
+  autoCheckUpdates: boolean;
+  skippedUpdateVersion: string | null;
   /** Legacy boolean retained for migration to `transitionStyle` */
   smoothTransitions: boolean;
   transitionStyle: LyricTransitionStyle;
@@ -139,6 +141,8 @@ export const DEFAULT_SETTINGS: OverlaySettings = {
   plainLyricsMode: "show",
   showInstrumental: true,
   hideWhenNotPlaying: true,
+  autoCheckUpdates: true,
+  skippedUpdateVersion: null,
   smoothTransitions: true,
   transitionStyle: DEFAULT_TRANSITION_STYLE,
   shortcut: "CommandOrControl+Shift+L",

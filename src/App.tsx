@@ -3,24 +3,24 @@ import {
   useEffect,
   useMemo,
   useRef,
-  useState,
   type CSSProperties,
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { EditChrome } from "./components/EditChrome";
 import { LyricDisplay } from "./components/LyricDisplay";
-import { ProgressBar } from "./components/ProgressBar";
+import { hasVisibleProgressBar, ProgressBar } from "./components/ProgressBar";
 import { SettingsWindow } from "./components/SettingsWindow";
-import { TrackInfoBar } from "./components/TrackInfoBar";
+import { hasVisibleTrackInfo, TrackInfoBar } from "./components/TrackInfoBar";
 import { useActiveCustomFont } from "./hooks/useCustomFonts";
 import { useForegroundApp } from "./hooks/useForegroundApp";
 import { useLyricSync } from "./hooks/useLyricSync";
 import { useMediaStatus } from "./hooks/useMediaStatus";
 import { useOverlayMode } from "./hooks/useOverlayMode";
 import { useSettings } from "./hooks/useSettings";
-import { EVENT_PREVIEW_TRANSITION, type SettingsTab } from "./types/overlay";
+import { useUpdater } from "./hooks/useUpdater";
+import type { SettingsTab } from "./types/overlay";
+import { hasVisibleUpdateNotice } from "./types/updater";
 import { hexToRgba, resolveEffectiveSettings } from "./utils/profiles";
 
 function isSettingsView(): boolean {
@@ -37,6 +37,9 @@ function MainOverlay() {
     useOverlayMode();
   const { media, lyrics } = useMediaStatus();
   const foreground = useForegroundApp();
+  // Only subscribe to update events while unlocked in Edit Mode (zero IPC/UI while Locked over games).
+  const { update } = useUpdater(!status.isLocked);
+  const availableUpdateVersion = hasVisibleUpdateNotice(update) ? update.availableVersion : null;
 
   // Never overwrite saved floating windowBounds while locked (programmatic profile moves only).
   const { settings } = useSettings({
@@ -69,25 +72,6 @@ function MainOverlay() {
   }, [status.isLocked, activeProfileApp, effectiveSettings.windowBounds]);
 
   useActiveCustomFont(effectiveSettings.font);
-
-  const [previewStep, setPreviewStep] = useState(0);
-  useEffect(() => {
-    let active = true;
-    const unlisten = listen(EVENT_PREVIEW_TRANSITION, () => {
-      if (active) setPreviewStep((n) => n + 1);
-    });
-    return () => {
-      active = false;
-      void unlisten.then((fn) => fn());
-    };
-  }, []);
-
-  // Reset preview offset automatically when locking or resuming playback.
-  useEffect(() => {
-    if (status.isLocked || media.status === "playing") {
-      setPreviewStep(0);
-    }
-  }, [status.isLocked, media.status, lyrics.trackKey]);
 
   const hasDisplayableLyrics =
     Boolean(media.track) &&
@@ -133,19 +117,41 @@ function MainOverlay() {
     void hideOverlay();
   }, [hideOverlay]);
 
-  const trackInfoElement = (
+  const showTrackInfo = hasVisibleTrackInfo(
+    media,
+    effectiveSettings.trackInfo,
+    status.isLocked,
+  );
+  const showProgressBar = hasVisibleProgressBar(
+    media,
+    effectiveSettings.progressBar,
+    status.isLocked,
+  );
+
+  const showTopTrackInfo = showTrackInfo && effectiveSettings.trackInfo.position === "top";
+  const showTopProgressBar = showProgressBar && effectiveSettings.progressBar.position === "top";
+  const showBottomTrackInfo = showTrackInfo && effectiveSettings.trackInfo.position === "bottom";
+  const showBottomProgressBar =
+    showProgressBar && effectiveSettings.progressBar.position === "bottom";
+
+  const hasTopZone = showTopTrackInfo || showTopProgressBar;
+  const hasBottomZone = showBottomTrackInfo || showBottomProgressBar;
+
+  const trackInfoElement = showTrackInfo ? (
     <TrackInfoBar
       media={media}
       config={effectiveSettings.trackInfo}
       alignment={effectiveSettings.alignment}
       font={effectiveSettings.font}
+      fontSize={effectiveSettings.fontSize}
+      theme={effectiveSettings.theme}
       opacity={effectiveSettings.opacity}
       accentColor={accentColor}
       isLocked={status.isLocked}
     />
-  );
+  ) : null;
 
-  const progressElement = (
+  const progressElement = showProgressBar ? (
     <ProgressBar
       media={media}
       config={effectiveSettings.progressBar}
@@ -155,7 +161,7 @@ function MainOverlay() {
       isLocked={status.isLocked}
       isHidden={isOverlayHidden}
     />
-  );
+  ) : null;
 
   const bg = effectiveSettings.background;
   const hasVisibleContent = !status.isLocked || hasDisplayableLyrics;
@@ -174,25 +180,36 @@ function MainOverlay() {
 
   const content = (
     <div
-      className={`flex max-h-full min-h-0 w-full flex-col items-center gap-1.5 overflow-hidden ${
+      className={`flex max-h-full min-h-0 w-full flex-col items-center overflow-hidden ${
         bg.enabled && hasVisibleContent ? "" : "py-1"
       } transition-colors duration-300 ${
         bg.enabled && bg.blur && hasVisibleContent ? "backdrop-blur-md" : ""
       }`}
       style={bgStyle}
     >
-      {effectiveSettings.trackInfo.position === "top" && trackInfoElement}
-      {effectiveSettings.progressBar.position === "top" && progressElement}
-      <LyricDisplay
-        media={media}
-        lyrics={lyrics}
-        activeIndex={activeIndex}
-        settings={effectiveSettings}
-        isLocked={status.isLocked}
-        previewStep={previewStep}
-      />
-      {effectiveSettings.progressBar.position === "bottom" && progressElement}
-      {effectiveSettings.trackInfo.position === "bottom" && trackInfoElement}
+      {hasTopZone && (
+        <div className="flex w-full shrink-0 flex-col items-center gap-2 pb-3">
+          {showTopTrackInfo && trackInfoElement}
+          {showTopProgressBar && progressElement}
+        </div>
+      )}
+
+      <div className="flex min-h-0 w-full shrink flex-col justify-center overflow-hidden">
+        <LyricDisplay
+          media={media}
+          lyrics={lyrics}
+          activeIndex={activeIndex}
+          settings={effectiveSettings}
+          isLocked={status.isLocked}
+        />
+      </div>
+
+      {hasBottomZone && (
+        <div className="flex w-full shrink-0 flex-col items-center gap-2 pt-3">
+          {showBottomProgressBar && progressElement}
+          {showBottomTrackInfo && trackInfoElement}
+        </div>
+      )}
     </div>
   );
 
@@ -215,6 +232,7 @@ function MainOverlay() {
       <EditChrome
         status={status}
         actionError={actionError}
+        availableUpdateVersion={availableUpdateVersion}
         onOpenPanel={handleOpenPanel}
         onLock={handleLock}
         onHide={handleHide}

@@ -13,8 +13,6 @@ interface LyricDisplayProps {
   activeIndex: number;
   settings: OverlaySettings;
   isLocked: boolean;
-  /** Incremented from Settings "Preview" or style switch to demonstrate easing when idle */
-  previewStep?: number;
 }
 
 export const LyricDisplay = memo(function LyricDisplay({
@@ -23,7 +21,6 @@ export const LyricDisplay = memo(function LyricDisplay({
   activeIndex,
   settings,
   isLocked,
-  previewStep = 0,
 }: LyricDisplayProps) {
   const alignClass = ALIGN_CLASS[settings.alignment];
 
@@ -79,22 +76,17 @@ export const LyricDisplay = memo(function LyricDisplay({
   const Renderer =
     settings.transitionStyle === "fade" ? SoftFadeLyrics : SyncedLyricReel;
 
-  // Idle / Stopped: render live interactive demo reel in Edit Mode so users can preview
-  // all 7 easing curves immediately even with no music playing.
+  // Idle / Stopped: render static demo lines in Edit Mode so users can adjust typography & layout.
   if (!media.track || media.status === "stopped") {
     if (isLocked) {
       return null;
     }
 
-    // Ping-pong step across demo lines so clicking Preview always steps cleanly by ±1 line.
-    const span = DEMO_PREVIEW_LINES.length - 1;
-    const raw = (1 + previewStep) % (span * 2);
-    const demoIndex = raw <= span ? raw : span * 2 - raw;
     return (
       <Renderer
         trackKey="__edit-preview__"
         lines={DEMO_PREVIEW_LINES}
-        activeIndex={demoIndex}
+        activeIndex={1}
         isPaused={false}
         settings={settings}
         effectiveFontSize={effectiveFontSize}
@@ -109,17 +101,11 @@ export const LyricDisplay = memo(function LyricDisplay({
 
   // Synced LRC lyrics
   if (lyrics.status === "synced" && lyrics.lines.length > 0) {
-    // Allow Settings "Preview" button to nudge paused tracks temporarily by cycling locally
-    const effectiveIdx =
-      !isLocked && media.status === "paused" && previewStep > 0
-        ? (Math.max(0, activeIndex) + previewStep) % lyrics.lines.length
-        : activeIndex;
-
     return (
       <Renderer
         trackKey={lyrics.trackKey}
         lines={lyrics.lines}
-        activeIndex={effectiveIdx}
+        activeIndex={activeIndex}
         isPaused={media.status === "paused"}
         settings={settings}
         effectiveFontSize={effectiveFontSize}

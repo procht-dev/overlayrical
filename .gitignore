@@ -20,6 +20,10 @@ src-tauri/WixTools/
 .env
 .env.*
 !.env.example
+*.key
+*.key.pub
+*.sig
+latest.json
 
 # Logs & OS
 *.log

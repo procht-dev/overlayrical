@@ -2,6 +2,7 @@ import { memo, type MouseEvent, type ReactNode } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   AlertTriangle,
+  ArrowUpCircle,
   EyeOff,
   GripHorizontal,
   ListMusic,
@@ -13,6 +14,7 @@ import type { OverlayStatus, SettingsTab } from "../types/overlay";
 interface EditChromeProps {
   status: OverlayStatus;
   actionError?: string | null;
+  availableUpdateVersion?: string | null;
   onOpenPanel: (tab: SettingsTab) => void;
   onLock: () => void;
   onHide: () => void;
@@ -43,6 +45,7 @@ function formatShortcutLabel(shortcut: string): string {
 export const EditChrome = memo(function EditChrome({
   status,
   actionError = null,
+  availableUpdateVersion = null,
   onOpenPanel,
   onLock,
   onHide,
@@ -53,6 +56,18 @@ export const EditChrome = memo(function EditChrome({
       className="relative z-20 flex shrink-0 items-center gap-1"
       onMouseDown={(e) => e.stopPropagation()}
     >
+      {availableUpdateVersion && (
+        <button
+          type="button"
+          onClick={() => onOpenPanel("settings")}
+          title={`Overlayrical v${availableUpdateVersion} is available — click to review release notes or update`}
+          className="mr-0.5 inline-flex cursor-pointer items-center gap-1 rounded border border-emerald-400/40 bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-medium text-emerald-200 transition-colors hover:bg-emerald-500/35 hover:text-white"
+        >
+          <ArrowUpCircle className="h-3 w-3 shrink-0" />
+          <span className="hidden @[380px]:inline">v{availableUpdateVersion}</span>
+        </button>
+      )}
+
       {!status.shortcutRegistered && (
         <span
           title={status.shortcutError ?? "Global shortcut unavailable"}

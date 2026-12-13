@@ -23,6 +23,9 @@ pub const EVENT_SETTINGS_TAB: &str = "settings://select-tab";
 /// Tauri event emitted when the detached settings window is shown or hidden.
 pub const EVENT_SETTINGS_VISIBILITY: &str = "settings://visibility";
 
+/// Tauri event emitted whenever in-app update availability or download progress changes.
+pub const EVENT_UPDATER_STATE: &str = "updater://state-changed";
+
 /// Locks a `Mutex`, recovering the inner value if a previous holder panicked instead of aborting.
 pub fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())

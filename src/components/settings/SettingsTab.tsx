@@ -2,6 +2,7 @@ import { memo } from "react";
 import { useMediaStatus } from "../../hooks/useMediaStatus";
 import type { UpdateSettingOptions } from "../../hooks/useSettings";
 import type { OverlaySettings } from "../../types/settings";
+import type { UpdateState } from "../../types/updater";
 import { AppearanceSection } from "./AppearanceSection";
 import { FontSection } from "./FontSection";
 import { LyricsTransitionSection } from "./LyricsTransitionSection";
@@ -17,12 +18,16 @@ interface SettingsTabProps {
     value: OverlaySettings[K],
     opts?: UpdateSettingOptions,
   ) => void;
+  updateState: UpdateState;
+  onCheckForUpdates: () => void;
   onSwitchToLyrics: () => void;
 }
 
 export const SettingsTab = memo(function SettingsTab({
   settings,
   updateSetting,
+  updateState,
+  onCheckForUpdates,
   onSwitchToLyrics,
 }: SettingsTabProps) {
   const { media, lyrics } = useMediaStatus(true);
@@ -58,10 +63,16 @@ export const SettingsTab = memo(function SettingsTab({
       <ProgressSection progressBar={settings.progressBar} updateSetting={updateSetting} />
 
       <TimingAndStatusSection
-        settings={settings}
+        offsetMs={settings.offsetMs}
+        hideWhenNotPlaying={settings.hideWhenNotPlaying}
+        autoCheckUpdates={settings.autoCheckUpdates}
+        plainLyricsMode={settings.plainLyricsMode}
+        showInstrumental={settings.showInstrumental}
         media={media}
         lyrics={lyrics}
+        updateState={updateState}
         updateSetting={updateSetting}
+        onCheckForUpdates={onCheckForUpdates}
         onSwitchToLyrics={onSwitchToLyrics}
       />
 

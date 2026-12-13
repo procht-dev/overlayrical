@@ -233,6 +233,17 @@ export function useSettings(options: UseSettingsOptions = {}) {
         if (typeof restored.hideWhenNotPlaying !== "boolean") {
           restored.hideWhenNotPlaying = DEFAULT_SETTINGS.hideWhenNotPlaying;
         }
+        if (typeof restored.autoCheckUpdates !== "boolean") {
+          restored.autoCheckUpdates = DEFAULT_SETTINGS.autoCheckUpdates;
+        }
+        if (
+          typeof restored.skippedUpdateVersion !== "string" ||
+          restored.skippedUpdateVersion.trim().length === 0
+        ) {
+          restored.skippedUpdateVersion = null;
+        } else {
+          restored.skippedUpdateVersion = restored.skippedUpdateVersion.trim();
+        }
         if (typeof restored.smoothTransitions !== "boolean") {
           restored.smoothTransitions = DEFAULT_SETTINGS.smoothTransitions;
         }
@@ -419,6 +430,7 @@ export function useSettings(options: UseSettingsOptions = {}) {
       plainLyricsMode: DEFAULT_SETTINGS.plainLyricsMode,
       showInstrumental: DEFAULT_SETTINGS.showInstrumental,
       hideWhenNotPlaying: DEFAULT_SETTINGS.hideWhenNotPlaying,
+      smoothTransitions: DEFAULT_SETTINGS.smoothTransitions,
       transitionStyle: DEFAULT_SETTINGS.transitionStyle,
     };
 

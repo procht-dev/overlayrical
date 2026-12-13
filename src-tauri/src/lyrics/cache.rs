@@ -326,6 +326,7 @@ impl LyricsCache {
     }
 
     /// Stores a payload in bounded RAM LRU and persists it + `index.json` to disk.
+    #[allow(clippy::too_many_arguments)]
     pub fn insert(
         &self,
         key: &str,

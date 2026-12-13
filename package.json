@@ -8,7 +8,10 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "build:exe": "tauri build --bundles nsis"
+    "build:installer": "tauri build --bundles nsis",
+    "build:exe": "tauri build --bundles nsis",
+    "build:store": "tauri build --config src-tauri/tauri.store.conf.json -- --no-default-features --features ms-store",
+    "release:manifest": "node scripts/generate-latest-json.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

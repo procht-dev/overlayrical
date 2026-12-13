@@ -1,3 +1,4 @@
+mod autostart;
 mod coordinator;
 mod fonts;
 mod foreground;
@@ -7,11 +8,13 @@ mod shortcut;
 mod single_instance;
 mod state;
 mod tray;
+mod updater;
 mod window;
 
 use coordinator::MediaCoordinatorState;
 use state::OverlayState;
 use tauri::{Emitter, RunEvent};
+use updater::UpdaterState;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -21,13 +24,19 @@ pub fn run() {
         return;
     };
 
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_store::Builder::default().build())
-        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build());
+
+    #[cfg(feature = "updater")]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+
+    let app = builder
         .manage(instance_guard)
         .manage(OverlayState::new())
         .manage(MediaCoordinatorState::new())
+        .manage(UpdaterState::new())
         .invoke_handler(tauri::generate_handler![
             window::get_overlay_status,
             window::set_locked,
@@ -42,6 +51,12 @@ pub fn run() {
             window::apply_window_bounds,
             window::get_main_window_bounds,
             window::open_external_url,
+            autostart::get_auto_start_enabled,
+            autostart::set_auto_start_enabled,
+            updater::get_update_state,
+            updater::check_for_updates,
+            updater::install_available_update,
+            updater::dismiss_update_version,
             foreground::get_foreground_app,
             foreground::list_running_apps,
             fonts::list_system_fonts,
@@ -76,10 +91,11 @@ pub fn run() {
                 .unwrap_or_else(|_| status.clone());
             let _ = handle.emit(state::EVENT_MODE_CHANGED, &initial_status);
 
-            // Start OS media tracking + LRCLIB lyrics coordinator + foreground & single-instance watchers.
+            // Start OS media tracking + LRCLIB lyrics coordinator + foreground, single-instance & update checks.
             coordinator::start_coordinator(handle);
             foreground::start_foreground_watcher(handle);
             single_instance::start_wakeup_listener(handle);
+            updater::start_background_check(handle);
 
             Ok(())
         })

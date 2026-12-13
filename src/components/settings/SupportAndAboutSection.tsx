@@ -14,18 +14,14 @@ export const SupportAndAboutSection = memo(function SupportAndAboutSection() {
     <section className="space-y-2.5 border-t border-white/10 pt-2.5">
       {/* Voluntary Support Placeholder Panel (Store-compliant: strictly optional tips) */}
       <div className="space-y-1.5 rounded-lg border border-white/10 bg-white/[0.03] p-2 text-[10px]">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center">
           <span className="inline-flex items-center gap-1 font-medium text-white/80">
             <Heart className="h-3 w-3 text-rose-400/85" />
             Support Overlayrical
           </span>
-          <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] text-white/55">
-            100% Free
-          </span>
         </div>
         <p className="text-[9px] leading-relaxed text-white/50">
-          Overlayrical is free and open-source with no locked features. Optional tips help
-          support future updates.
+          Optional tips help support ongoing development and future updates.
         </p>
         <div className="flex flex-wrap gap-1 pt-0.5">
           {SUPPORT_LINKS.map((item) =>

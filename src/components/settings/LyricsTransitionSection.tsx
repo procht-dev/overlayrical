@@ -1,9 +1,6 @@
 import { memo } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { emitTo } from "@tauri-apps/api/event";
-import { Play } from "lucide-react";
 import type { UpdateSettingOptions } from "../../hooks/useSettings";
-import { EVENT_PREVIEW_TRANSITION } from "../../types/overlay";
 import type { ContextLineMode, OverlaySettings, RomanizationMode } from "../../types/settings";
 import {
   TRANSITION_PRESETS,
@@ -145,18 +142,7 @@ export const LyricsTransitionSection = memo(function LyricsTransitionSection({
       </div>
 
       <div className="space-y-1.5 pt-1">
-        <div className="flex items-center justify-between">
-          <span className="text-white/65">Line Transition</span>
-          <button
-            type="button"
-            onClick={() => void emitTo("main", EVENT_PREVIEW_TRANSITION).catch(() => {})}
-            title="Step preview lyrics in Edit Mode to feel the selected easing curve (works when idle or paused)"
-            className="inline-flex cursor-pointer items-center gap-1 rounded border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] text-white/75 transition-colors hover:bg-white/15 hover:text-white active:scale-[0.97]"
-          >
-            <Play className="h-2.5 w-2.5" />
-            Preview
-          </button>
-        </div>
+        <span className="block text-white/65">Line Transition</span>
 
         <div className="grid grid-cols-2 gap-1 text-[10px]">
           {TRANSITION_PRESETS.map((preset) => {
@@ -165,13 +151,7 @@ export const LyricsTransitionSection = memo(function LyricsTransitionSection({
               <button
                 key={preset.id}
                 type="button"
-                onClick={() => {
-                  const nextStyle: LyricTransitionStyle = preset.id;
-                  updateSetting("transitionStyle", nextStyle);
-                  window.setTimeout(() => {
-                    void emitTo("main", EVENT_PREVIEW_TRANSITION).catch(() => {});
-                  }, 25);
-                }}
+                onClick={() => updateSetting("transitionStyle", preset.id)}
                 title={preset.description}
                 className={`cursor-pointer rounded border px-2 py-1 text-left font-medium transition-colors active:scale-[0.98] ${
                   isSelected

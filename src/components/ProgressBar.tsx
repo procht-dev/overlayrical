@@ -22,6 +22,24 @@ interface ProgressBarProps {
 const PREVIEW_POS_MS = 83_000;
 const PREVIEW_DUR_MS = 238_000;
 
+/**
+ * Pure visibility predicate shared with `App.tsx` so Top/Bottom accessory zones
+ * only allocate spacing when ProgressBar actually renders content.
+ */
+export function hasVisibleProgressBar(
+  media: MediaState,
+  config: ProgressBarSettings,
+  isLocked: boolean,
+): boolean {
+  const anyEnabled = config.showLine || config.showTimer || config.showCountdown;
+  if (!anyEnabled) return false;
+  const hasActiveTrack = Boolean(media.track && media.status !== "stopped");
+  if (!hasActiveTrack) {
+    return !isLocked;
+  }
+  return (media.track?.durationMs ?? 0) > 0;
+}
+
 export const ProgressBar = memo(function ProgressBar({
   media,
   config,

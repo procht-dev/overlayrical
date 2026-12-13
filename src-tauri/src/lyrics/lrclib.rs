@@ -503,6 +503,7 @@ fn score_candidate(record: &LrclibRecord, target: &PreparedTarget) -> (u32, u8, 
 mod tests {
     use super::*;
 
+    #[allow(clippy::too_many_arguments)]
     fn make_record(
         id: u64,
         track: &str,
