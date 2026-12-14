@@ -2,6 +2,8 @@
 
 A lightweight, transparent, always-on-top, click-through desktop lyrics overlay for Windows 10/11 built with **Tauri v2**, **Rust**, and **React**.
 
+https://github.com/user-attachments/assets/5e0b3634-8fba-4ed2-a7f9-36a7baf460ae
+
 ---
 
 ## What It Does
@@ -11,7 +13,12 @@ Overlayrical floats real-time, synced song lyrics directly over your desktop, br
 - **Automatic Media Tracking:** Reads your active player automatically via Windows SMTC (Spotify, YouTube Music, Apple Music, browsers, VLC, and more) with zero login required.
 - **Synced Lyrics & Offline Cache:** Fetches synced lyrics from [LRCLIB](https://lrclib.net), caches played tracks locally for offline listening, and includes a built-in Lyrics Picker, custom `.lrc` paste, and per-track timing offsets.
 - **Offline Romanization:** Automatically detects and romanizes Japanese (MeCab/IPADIC), Korean, Chinese, and Cyrillic lyrics locally (`Off`, `Subtitle`, or `Replace`).
+
+<img width="480" height="270" alt="overlayrical_demo_2" src="https://github.com/user-attachments/assets/462ca3d3-1c45-43fb-9831-84f8ba9a4831" />
+  
 - **Customizable Display:** Adjust fonts (built-in, installed Windows fonts, or imported `.ttf`/`.otf`/`.woff2`), colors, album-art tinting, translucent backdrop (with adjustable opacity, blur, inner padding, and corner radius), 7 smooth GPU lyric transitions, optional Track Info (`Title`, `Artist`, `Album`) and Progress Bar (`Line`, `Timer`, `Countdown`), app blacklist, and per-app layout profiles.
+
+<img width="480" height="270" alt="overlayrical_demo_1" src="https://github.com/user-attachments/assets/4a27f45b-89f7-4099-9aaf-9b71fb39e62f" />
 
 ---
 
@@ -30,7 +37,7 @@ Overlayrical floats real-time, synced song lyrics directly over your desktop, br
 
 1. Download the latest Windows installer (`Overlayrical_1.0.0_x64-setup.exe`) from the [GitHub Releases](https://github.com/procht-dev/overlayrical/releases) page and run it.
 2. Launch **Overlayrical** (if Windows SmartScreen prompts on first launch for an unsigned app, click **More info → Run anyway**).
-3. Play any song in Spotify, YouTube Music, Apple Music, or another Windows media player—lyrics appear automatically. Future releases can be installed directly inside the app via signed one-click updates.
+3. Play any song in Spotify, YouTube Music, Apple Music, or another Windows media player—lyrics appear automatically.
 
 ### 2. Basic Controls
 
