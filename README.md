@@ -14,11 +14,15 @@ Overlayrical floats real-time, synced song lyrics directly over your desktop, br
 - **Synced Lyrics & Offline Cache:** Fetches synced lyrics from [LRCLIB](https://lrclib.net), caches played tracks locally for offline listening, and includes a built-in Lyrics Picker, custom `.lrc` paste, and per-track timing offsets.
 - **Offline Romanization:** Automatically detects and romanizes Japanese (MeCab/IPADIC), Korean, Chinese, and Cyrillic lyrics locally (`Off`, `Subtitle`, or `Replace`).
 
-<img width="480" height="270" alt="overlayrical_demo_2" src="https://github.com/user-attachments/assets/462ca3d3-1c45-43fb-9831-84f8ba9a4831" />
-  
+<p align="center">
+  <img width="480" alt="overlayrical_demo_2" src="https://github.com/user-attachments/assets/462ca3d3-1c45-43fb-9831-84f8ba9a4831" />
+</p>
+
 - **Customizable Display:** Adjust fonts (built-in, installed Windows fonts, or imported `.ttf`/`.otf`/`.woff2`), colors, album-art tinting, translucent backdrop (with adjustable opacity, blur, inner padding, and corner radius), 7 smooth GPU lyric transitions, optional Track Info (`Title`, `Artist`, `Album`) and Progress Bar (`Line`, `Timer`, `Countdown`), app blacklist, and per-app layout profiles.
 
-<img width="480" height="270" alt="overlayrical_demo_1" src="https://github.com/user-attachments/assets/4a27f45b-89f7-4099-9aaf-9b71fb39e62f" />
+<p align="center">
+  <img width="480" alt="overlayrical_demo_1" src="https://github.com/user-attachments/assets/4a27f45b-89f7-4099-9aaf-9b71fb39e62f" />
+</p>
 
 ---
 
