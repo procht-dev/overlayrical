@@ -1,6 +1,8 @@
 pub mod geometry;
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
@@ -26,12 +28,69 @@ use crate::{
 const SETTINGS_LOGICAL_WIDTH: f64 = 368.0;
 const SETTINGS_LOGICAL_HEIGHT: f64 = 560.0;
 const SETTINGS_LOGICAL_GAP: f64 = 10.0;
+const SETTINGS_IDLE_DESTROY_SECS: u64 = 60;
 
 static ACTIVE_SETTINGS_TAB: Mutex<Option<String>> = Mutex::new(None);
 static SETTINGS_CREATE_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+static SETTINGS_IDLE_GEN: AtomicU64 = AtomicU64::new(0);
+#[cfg(target_os = "windows")]
+static TOPMOST_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 fn settings_create_lock() -> &'static tokio::sync::Mutex<()> {
     SETTINGS_CREATE_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+fn should_destroy_idle_settings(expected_gen: u64, current_gen: u64, is_visible: bool) -> bool {
+    expected_gen == current_gen && !is_visible
+}
+
+/// Cancels any pending idle-destroy timer for the detached Settings WebView2.
+pub fn cancel_settings_destroy() {
+    SETTINGS_IDLE_GEN.fetch_add(1, Ordering::AcqRel);
+}
+
+/// Schedules destroying the hidden Settings WebView2 after `SETTINGS_IDLE_DESTROY_SECS`
+/// to reclaim renderer memory (~25–35 MB) while keeping quick reopens instant.
+fn schedule_settings_destroy(app: &AppHandle) {
+    let gen_id = SETTINGS_IDLE_GEN.fetch_add(1, Ordering::AcqRel) + 1;
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(SETTINGS_IDLE_DESTROY_SECS)).await;
+        if SETTINGS_IDLE_GEN.load(Ordering::Acquire) != gen_id {
+            return;
+        }
+
+        let _guard = settings_create_lock().lock().await;
+        let Some(win) = handle.get_webview_window(SETTINGS_WINDOW_LABEL) else {
+            return;
+        };
+        if !should_destroy_idle_settings(
+            gen_id,
+            SETTINGS_IDLE_GEN.load(Ordering::Acquire),
+            win.is_visible().unwrap_or(false),
+        ) {
+            return;
+        }
+
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+        let main_handle = handle.clone();
+        let queued = handle.run_on_main_thread(move || {
+            if let Some(current_win) = main_handle.get_webview_window(SETTINGS_WINDOW_LABEL) {
+                if should_destroy_idle_settings(
+                    gen_id,
+                    SETTINGS_IDLE_GEN.load(Ordering::Acquire),
+                    current_win.is_visible().unwrap_or(false),
+                ) {
+                    // `destroy()` bypasses `CloseRequested`'s `api.prevent_close()`.
+                    let _ = current_win.destroy();
+                }
+            }
+            let _ = done_tx.send(());
+        });
+        if queued.is_ok() {
+            let _ = done_rx.await;
+        }
+    });
 }
 
 /// Restores saved `windowBounds` and `shortcut` from `settings.json` if present.
@@ -65,10 +124,6 @@ pub fn restore_saved_settings(app: &AppHandle) -> String {
 /// main UI thread deadlocks; executing inside `spawn_blocking` from an async context
 /// lets the main message loop pump freely while avoiding duplicate builds via a mutex.
 async fn ensure_settings_window(app: &AppHandle) -> Result<WebviewWindow, String> {
-    if let Some(existing) = app.get_webview_window(SETTINGS_WINDOW_LABEL) {
-        return Ok(existing);
-    }
-
     let _guard = settings_create_lock().lock().await;
     if let Some(existing) = app.get_webview_window(SETTINGS_WINDOW_LABEL) {
         return Ok(existing);
@@ -103,6 +158,7 @@ async fn ensure_settings_window(app: &AppHandle) -> Result<WebviewWindow, String
                 api.prevent_close();
                 let _ = win_clone.hide();
                 let _ = app_for_close.emit_to(SETTINGS_WINDOW_LABEL, EVENT_SETTINGS_VISIBILITY, false);
+                schedule_settings_destroy(&app_for_close);
             }
         });
 
@@ -170,14 +226,19 @@ fn position_settings_relative_to_main(app: &AppHandle, settings_win: &WebviewWin
 
 pub fn hide_settings_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window(SETTINGS_WINDOW_LABEL) {
+        if !win.is_visible().unwrap_or(false) {
+            return;
+        }
         let _ = win.hide();
         let _ = app.emit_to(SETTINGS_WINDOW_LABEL, EVENT_SETTINGS_VISIBILITY, false);
+        schedule_settings_destroy(app);
     }
 }
 
 /// Opens (or focuses) the detached Settings window on the requested tab (`"settings"` | `"apps"` | `"lyrics"`),
 /// positioned reactively relative to the main lyrics overlay inside the monitor work area.
 pub async fn show_settings_window(app: &AppHandle, tab: &str) -> Result<(), String> {
+    cancel_settings_destroy();
     // Store requested tab BEFORE lazily creating the window so initial `get_settings_tab`
     // sees the right tab with zero first-open race.
     *lock_or_recover(&ACTIVE_SETTINGS_TAB) = Some(tab.to_string());
@@ -203,9 +264,12 @@ pub fn apply_lock_state(app: &AppHandle, locked: bool) -> Result<OverlayStatus, 
 
     if locked {
         hide_settings_window(app);
-    } else if !status.is_visible {
-        // Unlocking explicitly via hotkey or tray should always reveal Edit Mode.
-        status = state.set_visible(true);
+    } else {
+        cancel_topmost_reassert();
+        if !status.is_visible {
+            // Unlocking explicitly via hotkey or tray should always reveal Edit Mode.
+            status = state.set_visible(true);
+        }
     }
 
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
@@ -222,6 +286,10 @@ pub fn apply_lock_state(app: &AppHandle, locked: bool) -> Result<OverlayStatus, 
 
     sync_tray_labels(app, &status);
     emit_to_active_windows(app, EVENT_MODE_CHANGED, &status);
+    if locked && status.is_visible {
+        crate::foreground::refresh_current_foreground();
+        schedule_topmost_reassert(app);
+    }
     Ok(status)
 }
 
@@ -236,6 +304,7 @@ pub fn toggle_visibility(app: &AppHandle) -> Result<OverlayStatus, String> {
     let status = app.state::<OverlayState>().toggle_visible();
 
     if !status.is_visible {
+        cancel_topmost_reassert();
         hide_settings_window(app);
     }
 
@@ -252,6 +321,9 @@ pub fn toggle_visibility(app: &AppHandle) -> Result<OverlayStatus, String> {
         }
     }
 
+    if status.is_visible && status.is_locked {
+        schedule_topmost_reassert(app);
+    }
     sync_tray_labels(app, &status);
     emit_to_active_windows(app, EVENT_MODE_CHANGED, &status);
     Ok(status)
@@ -301,6 +373,7 @@ pub fn toggle_locked(app: AppHandle) -> Result<OverlayStatus, String> {
 
 #[tauri::command]
 pub fn hide_overlay(app: AppHandle) -> Result<OverlayStatus, String> {
+    cancel_topmost_reassert();
     hide_settings_window(&app);
     let status = app.state::<OverlayState>().set_visible(false);
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
@@ -397,6 +470,87 @@ pub fn get_main_window_bounds(app: AppHandle) -> Option<SavedWindowBounds> {
     })
 }
 
+/// Cancels any pending topmost Z-order re-assertion settle timers (e.g., on unlock or hide).
+pub fn cancel_topmost_reassert() {
+    #[cfg(target_os = "windows")]
+    {
+        TOPMOST_GENERATION.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
+/// Schedules a non-focus-stealing two-beat Win32 `HWND_TOPMOST` re-assertion (`80ms` + `300ms`)
+/// strictly while the overlay is Locked and visible.
+///
+/// Many borderless DX12 / REDengine / Unreal games (e.g., Cyberpunk 2077) re-assert their own
+/// window above existing `WS_EX_TOPMOST` surfaces during `WM_ACTIVATE` when Alt-Tabbing back in.
+/// Using a generation counter collapses rapid Alt-Tab bursts into a single settle pass with 0%
+/// idle polling, and `SWP_NOACTIVATE` ensures focus is never stolen from the game.
+pub fn schedule_topmost_reassert(app: &AppHandle) {
+    #[cfg(target_os = "windows")]
+    {
+        let Some(state) = app.try_state::<OverlayState>() else {
+            return;
+        };
+        let snap = state.snapshot();
+        if !snap.is_locked || !snap.is_visible {
+            return;
+        }
+
+        let gen_id = TOPMOST_GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            for delay_ms in [80_u64, 220_u64] {
+                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                if TOPMOST_GENERATION.load(Ordering::Acquire) != gen_id {
+                    return;
+                }
+                let Some(state) = handle.try_state::<OverlayState>() else {
+                    return;
+                };
+                let snap = state.snapshot();
+                if !snap.is_locked || !snap.is_visible {
+                    return;
+                }
+                let main_handle = handle.clone();
+                let _ = handle.run_on_main_thread(move || {
+                    reassert_topmost_no_activate(&main_handle);
+                });
+            }
+        });
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    let _ = app;
+}
+
+#[cfg(target_os = "windows")]
+fn reassert_topmost_no_activate(app: &AppHandle) {
+    use windows::Win32::{
+        Foundation::HWND,
+        UI::WindowsAndMessaging::{
+            SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+        },
+    };
+
+    let Some(main_win) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
+        return;
+    };
+    let Ok(raw_hwnd) = main_win.hwnd() else {
+        return;
+    };
+    unsafe {
+        let _ = SetWindowPos(
+            HWND(raw_hwnd.0),
+            Some(HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+        );
+    }
+}
+
 /// Validates that an external link uses strict `https://` before delegating to the OS browser.
 pub fn validate_external_https_url(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
@@ -429,5 +583,13 @@ mod tests {
         assert!(validate_external_https_url("http://lrclib.net").is_err());
         assert!(validate_external_https_url("file:///C:/Windows/System32/calc.exe").is_err());
         assert!(validate_external_https_url("javascript:alert(1)").is_err());
+    }
+
+    #[test]
+    fn idle_settings_destroy_guard_requires_matching_gen_and_hidden() {
+        assert!(should_destroy_idle_settings(3, 3, false));
+        assert!(!should_destroy_idle_settings(3, 4, false));
+        assert!(!should_destroy_idle_settings(3, 3, true));
+        assert!(!should_destroy_idle_settings(3, 4, true));
     }
 }

@@ -3,7 +3,11 @@ use serde::Deserialize;
 use std::time::Duration;
 
 const LRCLIB_BASE_URL: &str = "https://lrclib.net";
-const USER_AGENT: &str = "Overlayrical/1.0.0 (https://github.com/procht-dev/overlayrical)";
+const USER_AGENT: &str = concat!(
+    "Overlayrical/",
+    env!("CARGO_PKG_VERSION"),
+    " (https://github.com/procht-dev/overlayrical)"
+);
 
 const VARIANT_KEYWORDS: &[&str] = &[
     "remix",
@@ -113,6 +117,10 @@ impl LrclibClient {
 
     /// Queries `/api/get` (retrying without album name and with primary artist on 404),
     /// cleaning YouTube/YouTube Music suffixes first, then falls back to `/api/search`.
+    ///
+    /// Returns immediately when `/api/get` yields synced lyrics or an instrumental flag;
+    /// if `/api/get` returns only plain unsynced lyrics, retains it as a fallback and still
+    /// checks `/api/search` so a synced edition (e.g., standard vs. Deluxe album) wins.
     pub async fn fetch_lyrics(
         &self,
         artist: &str,
@@ -123,21 +131,30 @@ impl LrclibClient {
         let (clean_artist, clean_track) = clean_media_metadata(artist, track);
         let artist = clean_artist.as_str();
         let track = clean_track.as_str();
+        let mut plain_fallback: Option<LrclibRecord> = None;
 
         if let Some(record) = self.try_get_exact(artist, track, album, duration_sec).await? {
-            return Ok(FetchOutcome {
-                record: Some(record),
-                source: Some("lrclib-get"),
-            });
+            if is_synced_or_instrumental(&record) {
+                return Ok(FetchOutcome {
+                    record: Some(record),
+                    source: Some("lrclib-get"),
+                });
+            }
+            plain_fallback = Some(record);
         }
 
         // Spotify SMTC album names often differ from LRCLIB (e.g. Deluxe / missing); retry without album.
         if album.is_some_and(|a| !a.trim().is_empty()) {
             if let Some(record) = self.try_get_exact(artist, track, None, duration_sec).await? {
-                return Ok(FetchOutcome {
-                    record: Some(record),
-                    source: Some("lrclib-get"),
-                });
+                if is_synced_or_instrumental(&record) {
+                    return Ok(FetchOutcome {
+                        record: Some(record),
+                        source: Some("lrclib-get"),
+                    });
+                }
+                if plain_fallback.is_none() {
+                    plain_fallback = Some(record);
+                }
             }
         }
 
@@ -145,29 +162,41 @@ impl LrclibClient {
         let primary = extract_primary_artist(artist);
         if !primary.eq_ignore_ascii_case(artist.trim()) && !primary.is_empty() {
             if let Some(record) = self.try_get_exact(primary, track, None, duration_sec).await? {
-                return Ok(FetchOutcome {
-                    record: Some(record),
-                    source: Some("lrclib-get"),
-                });
+                if is_synced_or_instrumental(&record) {
+                    return Ok(FetchOutcome {
+                        record: Some(record),
+                        source: Some("lrclib-get"),
+                    });
+                }
+                if plain_fallback.is_none() {
+                    plain_fallback = Some(record);
+                }
             }
         }
 
-        let candidates = self
-            .search_candidates(Some(primary), Some(track), None)
-            .await?;
+        let candidates = match self.search_candidates(Some(primary), Some(track), None).await {
+            Ok(list) => list,
+            Err(_) if plain_fallback.is_some() => {
+                return Ok(resolve_exact_or_search(plain_fallback, None));
+            }
+            Err(err) => return Err(err),
+        };
 
         let candidates = if candidates.is_empty() {
             let free = format!("{primary} {track}");
-            self.search_candidates(None, None, Some(&free)).await?
+            match self.search_candidates(None, None, Some(&free)).await {
+                Ok(list) => list,
+                Err(_) if plain_fallback.is_some() => {
+                    return Ok(resolve_exact_or_search(plain_fallback, None));
+                }
+                Err(err) => return Err(err),
+            }
         } else {
             candidates
         };
 
         let best = select_best_match_for_query(candidates, artist, track, album, duration_sec);
-        Ok(FetchOutcome {
-            source: best.as_ref().map(|_| "lrclib-search"),
-            record: best,
-        })
+        Ok(resolve_exact_or_search(plain_fallback, best))
     }
 
     /// Searches LRCLIB candidates by structured `(artist, track)` or free-form `q`.
@@ -229,6 +258,37 @@ impl LrclibClient {
         resp.json::<LrclibRecord>()
             .await
             .map_err(|e| format!("LRCLIB /api/get/{id} decode failed: {e}"))
+    }
+}
+
+fn has_synced_lyrics(record: &LrclibRecord) -> bool {
+    record
+        .synced_lyrics
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty())
+}
+
+fn is_synced_or_instrumental(record: &LrclibRecord) -> bool {
+    has_synced_lyrics(record) || record.instrumental
+}
+
+/// Chooses between a plain-only `/api/get` exact match and the best `/api/search` candidate,
+/// upgrading to `/api/search` whenever it yields synced lyrics.
+fn resolve_exact_or_search(
+    plain_fallback: Option<LrclibRecord>,
+    search_best: Option<LrclibRecord>,
+) -> FetchOutcome {
+    if let Some(best) = search_best {
+        if has_synced_lyrics(&best) || plain_fallback.is_none() {
+            return FetchOutcome {
+                record: Some(best),
+                source: Some("lrclib-search"),
+            };
+        }
+    }
+    FetchOutcome {
+        source: plain_fallback.as_ref().map(|_| "lrclib-get"),
+        record: plain_fallback,
     }
 }
 
@@ -423,7 +483,7 @@ pub fn select_best_match(
     select_best_match_for_query(candidates, "Artist", "Test", None, target_duration_sec)
 }
 
-fn score_candidate(record: &LrclibRecord, target: &PreparedTarget) -> (u32, u8, u64) {
+fn score_candidate(record: &LrclibRecord, target: &PreparedTarget) -> (u32, u8, u64, u32) {
     let cand_title = record.track_name.as_deref().unwrap_or("");
     let cand_artist = record.artist_name.as_deref().unwrap_or("");
     let cand_album = record.album_name.as_deref().unwrap_or("");
@@ -431,12 +491,14 @@ fn score_candidate(record: &LrclibRecord, target: &PreparedTarget) -> (u32, u8, 
     let norm_c_title = normalize_text(cand_title);
     let base_c_title = strip_edition_suffix(cand_title);
 
-    let title_penalty = if target.norm_title == norm_c_title {
+    let title_penalty = if norm_c_title.is_empty() {
+        30
+    } else if target.norm_title == norm_c_title {
         0
     } else if !target.base_title.is_empty() && target.base_title == base_c_title {
         2
-    } else if norm_c_title.contains(&target.base_title)
-        || target.base_title.contains(&norm_c_title)
+    } else if !target.base_title.is_empty()
+        && (norm_c_title.contains(&target.base_title) || target.base_title.contains(&norm_c_title))
     {
         7
     } else {
@@ -446,11 +508,14 @@ fn score_candidate(record: &LrclibRecord, target: &PreparedTarget) -> (u32, u8, 
     let norm_c_artist = normalize_text(cand_artist);
     let primary_c_artist = normalize_text(extract_primary_artist(cand_artist));
 
-    let artist_penalty = if target.norm_artist == norm_c_artist {
+    let artist_penalty = if norm_c_artist.is_empty() {
+        35
+    } else if target.norm_artist == norm_c_artist {
         0
-    } else if target.primary_artist == primary_c_artist
-        || norm_c_artist.contains(&target.primary_artist)
-        || target.primary_artist.contains(&norm_c_artist)
+    } else if !target.primary_artist.is_empty()
+        && (target.primary_artist == primary_c_artist
+            || norm_c_artist.contains(&target.primary_artist)
+            || target.primary_artist.contains(&norm_c_artist))
     {
         2
     } else {
@@ -478,11 +543,7 @@ fn score_candidate(record: &LrclibRecord, target: &PreparedTarget) -> (u32, u8, 
         None => 0,
     };
 
-    let tier = if record
-        .synced_lyrics
-        .as_deref()
-        .is_some_and(|s| !s.trim().is_empty())
-    {
+    let tier = if has_synced_lyrics(record) {
         0
     } else if record.instrumental {
         1
@@ -495,8 +556,25 @@ fn score_candidate(record: &LrclibRecord, target: &PreparedTarget) -> (u32, u8, 
         _ => 5_000,
     };
 
-    let text_score = title_penalty + artist_penalty + variant_penalty + album_penalty;
-    (text_score, tier, dur_diff_ms)
+    // Keep major mismatches (wrong title/artist/unwanted variant) above `tier` so a live/remix
+    // never beats a studio match, while ranking `tier` (Synced > Instrumental > Plain) ahead of
+    // minor album or edition-suffix diffs (e.g., Standard vs. Deluxe / Remastered).
+    let major_penalty = if title_penalty >= 7 { title_penalty } else { 0 }
+        + if artist_penalty >= 35 {
+            artist_penalty
+        } else {
+            0
+        }
+        + variant_penalty;
+    let minor_penalty = if title_penalty < 7 { title_penalty } else { 0 }
+        + if artist_penalty < 35 {
+            artist_penalty
+        } else {
+            0
+        }
+        + album_penalty;
+
+    (major_penalty, tier, dur_diff_ms, minor_penalty)
 }
 
 #[cfg(test)]
@@ -603,5 +681,129 @@ mod tests {
         let (a2, t2) = clean_media_metadata("Frank Ocean", "Nights (Acoustic)");
         assert_eq!(a2, "Frank Ocean");
         assert_eq!(t2, "Nights (Acoustic)");
+    }
+
+    #[test]
+    fn synced_standard_album_beats_plain_deluxe_album() {
+        let candidates = vec![
+            make_record(
+                1,
+                "Starboy",
+                "The Weeknd",
+                Some("Starboy (Deluxe)"),
+                Some(230.0),
+                None,
+                Some("plain deluxe"),
+                false,
+            ),
+            make_record(
+                2,
+                "Starboy",
+                "The Weeknd",
+                Some("Starboy"),
+                Some(230.0),
+                Some("[00:01.00]synced standard"),
+                None,
+                false,
+            ),
+        ];
+        let picked = select_best_match_for_query(
+            candidates,
+            "The Weeknd",
+            "Starboy",
+            Some("Starboy (Deluxe)"),
+            Some(230),
+        )
+        .expect("synced match");
+        assert_eq!(picked.id, 2);
+    }
+
+    #[test]
+    fn synced_remastered_beats_plain_exact_title_but_remix_does_not() {
+        let candidates = vec![
+            make_record(1, "Dreams", "Fleetwood Mac", None, Some(257.0), None, Some("plain"), false),
+            make_record(
+                2,
+                "Dreams (2004 Remaster)",
+                "Fleetwood Mac",
+                None,
+                Some(257.0),
+                Some("[00:01.00]synced remaster"),
+                None,
+                false,
+            ),
+            make_record(
+                3,
+                "Dreams (Remix)",
+                "Fleetwood Mac",
+                None,
+                Some(257.0),
+                Some("[00:01.00]synced remix"),
+                None,
+                false,
+            ),
+        ];
+        let picked = select_best_match_for_query(
+            candidates,
+            "Fleetwood Mac",
+            "Dreams",
+            None,
+            Some(257),
+        )
+        .expect("remaster synced");
+        assert_eq!(picked.id, 2);
+
+        let studio_vs_remix = vec![
+            make_record(1, "Dreams", "Fleetwood Mac", None, Some(257.0), None, Some("plain studio"), false),
+            make_record(
+                3,
+                "Dreams (Remix)",
+                "Fleetwood Mac",
+                None,
+                Some(257.0),
+                Some("[00:01.00]synced remix"),
+                None,
+                false,
+            ),
+        ];
+        let studio = select_best_match_for_query(
+            studio_vs_remix,
+            "Fleetwood Mac",
+            "Dreams",
+            None,
+            Some(257),
+        )
+        .expect("studio plain over remix");
+        assert_eq!(studio.id, 1);
+    }
+
+    #[test]
+    fn resolve_exact_or_search_upgrades_plain_only_to_synced() {
+        let plain_exact = make_record(1, "Song", "Artist", Some("Single"), Some(200.0), None, Some("plain"), false);
+        let synced_search = make_record(2, "Song", "Artist", Some("Album"), Some(200.0), Some("[00:01.00]synced"), None, false);
+        let plain_search = make_record(3, "Song", "Artist", Some("Other"), Some(201.0), None, Some("plain 2"), false);
+
+        let upgraded = resolve_exact_or_search(Some(plain_exact.clone()), Some(synced_search));
+        assert_eq!(upgraded.record.as_ref().map(|r| r.id), Some(2));
+        assert_eq!(upgraded.source, Some("lrclib-search"));
+
+        let kept_plain = resolve_exact_or_search(Some(plain_exact), Some(plain_search));
+        assert_eq!(kept_plain.record.as_ref().map(|r| r.id), Some(1));
+        assert_eq!(kept_plain.source, Some("lrclib-get"));
+    }
+
+    #[test]
+    fn rejects_empty_candidate_title_and_artist() {
+        let candidates = vec![make_record(
+            1,
+            "",
+            "",
+            None,
+            Some(200.0),
+            Some("[00:01.00]bad"),
+            None,
+            false,
+        )];
+        assert!(select_best_match(candidates, Some(200)).is_none());
     }
 }

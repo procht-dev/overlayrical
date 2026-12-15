@@ -1,3 +1,5 @@
+import { APP_VERSION } from "../config/links";
+
 export type UpdatePhase =
   | "idle"
   | "checking"
@@ -27,7 +29,7 @@ export const EVENT_UPDATER_STATE = "updater://state-changed";
 export const DEFAULT_UPDATE_STATE: UpdateState = {
   supported: false,
   status: "idle",
-  currentVersion: "1.0.0",
+  currentVersion: APP_VERSION,
   availableVersion: null,
   releaseNotes: null,
   releaseUrl: null,

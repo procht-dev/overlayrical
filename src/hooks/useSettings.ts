@@ -153,6 +153,9 @@ export function useSettings(options: UseSettingsOptions = {}) {
   const [loaded, setLoaded] = useState(false);
   const boundsTimerRef = useRef<number | null>(null);
   const repositionTimerRef = useRef<number | null>(null);
+  const lastUnlockedBoundsRef = useRef<WindowBounds | null>(null);
+  const hasPendingBoundsRef = useRef(false);
+  const prevSuspendRef = useRef(suspendBoundsSave);
   const pendingEmitRef = useRef<Partial<OverlaySettings> | null>(null);
   const emitRafRef = useRef<number | null>(null);
   const pendingStoreRef = useRef<Partial<OverlaySettings> | null>(null);
@@ -265,6 +268,13 @@ export function useSettings(options: UseSettingsOptions = {}) {
           restored.appProfiles = {};
         }
 
+        if (
+          !lastUnlockedBoundsRef.current &&
+          restored.windowBounds &&
+          isValidBounds(restored.windowBounds)
+        ) {
+          lastUnlockedBoundsRef.current = restored.windowBounds;
+        }
         setSettings((prev) => ({ ...prev, ...restored }));
       } catch (err) {
         console.error("Failed to load settings store:", err);
@@ -303,6 +313,60 @@ export function useSettings(options: UseSettingsOptions = {}) {
     };
   }, []);
 
+  const commitWindowBounds = useCallback((nextBounds: WindowBounds) => {
+    setSettings((prev) => ({ ...prev, windowBounds: nextBounds }));
+    const peer = getPeerWindowLabel();
+    if (peer) {
+      void emitTo(peer, EVENT_SETTINGS_UPDATED, { windowBounds: nextBounds }).catch(() => {});
+    }
+    void store.set("windowBounds", nextBounds).catch((err) => {
+      console.error("Failed to persist window bounds:", err);
+    });
+  }, []);
+
+  // Flush any unsaved unlocked resize/move synchronously before suspending saves on Lock,
+  // and seed `lastUnlockedBoundsRef` whenever returning to unlocked Edit Mode.
+  useEffect(() => {
+    const wasSuspended = prevSuspendRef.current;
+    prevSuspendRef.current = suspendBoundsSave;
+    if (!loaded || !trackWindowBounds) return;
+
+    if (!wasSuspended && suspendBoundsSave && hasPendingBoundsRef.current) {
+      if (boundsTimerRef.current !== null) {
+        window.clearTimeout(boundsTimerRef.current);
+        boundsTimerRef.current = null;
+      }
+      hasPendingBoundsRef.current = false;
+      const snapshot = lastUnlockedBoundsRef.current;
+      if (snapshot && isValidBounds(snapshot)) {
+        commitWindowBounds(snapshot);
+      }
+      return;
+    }
+
+    if (!suspendBoundsSave) {
+      let active = true;
+      const appWindow = getCurrentWindow();
+      void Promise.all([appWindow.outerPosition(), appWindow.outerSize()])
+        .then(([pos, size]) => {
+          if (!active || suspendRef.current || hasPendingBoundsRef.current) return;
+          const current: WindowBounds = {
+            x: pos.x,
+            y: pos.y,
+            width: size.width,
+            height: size.height,
+          };
+          if (isValidBounds(current)) {
+            lastUnlockedBoundsRef.current = current;
+          }
+        })
+        .catch(() => {});
+      return () => {
+        active = false;
+      };
+    }
+  }, [loaded, trackWindowBounds, suspendBoundsSave, commitWindowBounds]);
+
   // Persist window position & size on move/resize (floating main overlay window only).
   useEffect(() => {
     if (!loaded || !trackWindowBounds) return;
@@ -310,13 +374,31 @@ export function useSettings(options: UseSettingsOptions = {}) {
     const appWindow = getCurrentWindow();
     let active = true;
 
-    const scheduleBoundsSave = () => {
+    const scheduleBoundsSave = (
+      posUpdate?: { x: number; y: number },
+      sizeUpdate?: { width: number; height: number },
+    ) => {
       if (!suspendRef.current) {
+        const prev = lastUnlockedBoundsRef.current;
+        if (prev || (posUpdate && sizeUpdate)) {
+          const candidate: WindowBounds = {
+            x: posUpdate?.x ?? prev!.x,
+            y: posUpdate?.y ?? prev!.y,
+            width: sizeUpdate?.width ?? prev!.width,
+            height: sizeUpdate?.height ?? prev!.height,
+          };
+          if (isValidBounds(candidate)) {
+            lastUnlockedBoundsRef.current = candidate;
+          }
+        }
+        hasPendingBoundsRef.current = true;
         if (boundsTimerRef.current !== null) {
           window.clearTimeout(boundsTimerRef.current);
         }
         boundsTimerRef.current = window.setTimeout(async () => {
+          boundsTimerRef.current = null;
           if (!active || suspendRef.current) return;
+          hasPendingBoundsRef.current = false;
           try {
             const [pos, size] = await Promise.all([
               appWindow.outerPosition(),
@@ -329,14 +411,8 @@ export function useSettings(options: UseSettingsOptions = {}) {
               height: size.height,
             };
             if (!isValidBounds(nextBounds)) return;
-            setSettings((prev) => ({ ...prev, windowBounds: nextBounds }));
-            const peer = getPeerWindowLabel();
-            if (peer) {
-              void emitTo(peer, EVENT_SETTINGS_UPDATED, { windowBounds: nextBounds }).catch(
-                () => {},
-              );
-            }
-            await store.set("windowBounds", nextBounds);
+            lastUnlockedBoundsRef.current = nextBounds;
+            commitWindowBounds(nextBounds);
           } catch (err) {
             console.error("Failed to persist window bounds:", err);
           }
@@ -353,8 +429,12 @@ export function useSettings(options: UseSettingsOptions = {}) {
       }, 120);
     };
 
-    const unlistenMove = appWindow.onMoved(scheduleBoundsSave);
-    const unlistenResize = appWindow.onResized(scheduleBoundsSave);
+    const unlistenMove = appWindow.onMoved((event) =>
+      scheduleBoundsSave({ x: event.payload.x, y: event.payload.y }, undefined),
+    );
+    const unlistenResize = appWindow.onResized((event) =>
+      scheduleBoundsSave(undefined, { width: event.payload.width, height: event.payload.height }),
+    );
 
     return () => {
       active = false;
@@ -367,7 +447,7 @@ export function useSettings(options: UseSettingsOptions = {}) {
       void unlistenMove.then((fn) => fn());
       void unlistenResize.then((fn) => fn());
     };
-  }, [loaded, trackWindowBounds]);
+  }, [loaded, trackWindowBounds, commitWindowBounds]);
 
   const updateSettings = useCallback(
     (patch: Partial<OverlaySettings>, opts?: UpdateSettingOptions) => {

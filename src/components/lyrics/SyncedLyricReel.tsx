@@ -25,6 +25,15 @@ interface CachedReelMetrics {
   viewportHeight: number;
 }
 
+function reelMetricsEqual(a: CachedReelMetrics | null, b: CachedReelMetrics): boolean {
+  if (!a || a.viewportHeight !== b.viewportHeight) return false;
+  if (a.tops.length !== b.tops.length || a.heights.length !== b.heights.length) return false;
+  for (let i = 0; i < a.tops.length; i++) {
+    if (a.tops[i] !== b.tops[i] || a.heights[i] !== b.heights[i]) return false;
+  }
+  return true;
+}
+
 interface LyricSlotRowProps {
   text: string;
   romanized: string | null;
@@ -110,54 +119,81 @@ export const SyncedLyricReel = memo(function SyncedLyricReel({
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
-  const lastSizeRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
-  const [widthTick, setWidthTick] = useState(0);
+  // Authoritative DOM dimensions recorded strictly inside `useLayoutEffect` so `ResizeObserver`
+  // and `document.fonts` always reconcile against what was actually measured (zero baseline race).
+  const measuredRef = useRef<{ width: number; trackHeight: number }>({
+    width: -1,
+    trackHeight: -1,
+  });
+  const [measureTick, setMeasureTick] = useState(0);
   const [renderedHeight, setRenderedHeight] = useState<number>(0);
   const [metrics, setMetrics] = useState<CachedReelMetrics | null>(null);
 
   const prevRenderRef = useRef<{
     trackKey: string;
+    lines: SyncedRendererProps["lines"];
     activeSlot: number;
-    widthTick: number;
+    measureTick: number;
     renderedHeight: number;
   }>({
     trackKey,
+    lines,
     activeSlot,
-    widthTick: 0,
+    measureTick: 0,
     renderedHeight: 0,
   });
 
-  // Observe width (for text-wrap re-measurement) and externally-clamped height (when Edit Mode
-  // window shrinks smaller than desired height). Never fires during normal lyric playback!
+  // Observe both `viewportRef` (width wraps + externally-clamped height) and `trackRef` (stacked
+  // lyric height changes from late font loads, DPI shifts, or wrapping), reconciling against
+  // `measuredRef`. Never fires during normal lyric playback because `transform` preserves layout.
   useEffect(() => {
-    const el = viewportRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const rect = el.getBoundingClientRect();
-    lastSizeRef.current = {
-      width: Math.round(rect.width),
-      height: Math.round(rect.height),
+    const viewportEl = viewportRef.current;
+    const trackEl = trackRef.current;
+    if (!viewportEl) return;
+
+    const reconcile = () => {
+      const liveWidth = viewportEl.clientWidth;
+      const liveHeight = viewportEl.clientHeight;
+      const liveTrackHeight = trackEl ? trackEl.offsetHeight : -1;
+
+      if (liveHeight > 0) {
+        setRenderedHeight((prev) => (prev === liveHeight ? prev : liveHeight));
+      }
+      if (
+        liveWidth > 0 &&
+        (liveWidth !== measuredRef.current.width ||
+          (liveTrackHeight >= 0 && liveTrackHeight !== measuredRef.current.trackHeight))
+      ) {
+        setMeasureTick((t) => t + 1);
+      }
     };
-    if (lastSizeRef.current.height > 0) {
-      setRenderedHeight(lastSizeRef.current.height);
+
+    reconcile();
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(reconcile);
+      observer.observe(viewportEl);
+      if (trackEl) {
+        observer.observe(trackEl);
+      }
     }
 
-    const observer = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (!entry) return;
-      const nextWidth = Math.round(entry.contentRect.width);
-      const nextHeight = Math.round(entry.contentRect.height);
+    let active = true;
+    const fontSet = typeof document !== "undefined" ? document.fonts : undefined;
+    const onFontsLoaded = () => {
+      if (active) reconcile();
+    };
+    fontSet?.addEventListener?.("loadingdone", onFontsLoaded);
+    if (fontSet?.ready) {
+      void fontSet.ready.then(onFontsLoaded);
+    }
 
-      if (nextWidth > 0 && nextWidth !== lastSizeRef.current.width) {
-        lastSizeRef.current.width = nextWidth;
-        setWidthTick((t) => t + 1);
-      }
-      if (nextHeight > 0 && nextHeight !== lastSizeRef.current.height) {
-        lastSizeRef.current.height = nextHeight;
-        setRenderedHeight(nextHeight);
-      }
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      active = false;
+      observer?.disconnect();
+      fontSet?.removeEventListener?.("loadingdone", onFontsLoaded);
+    };
   }, []);
 
   const showSubtitleRow = settings.romanizationMode === "subtitle";
@@ -166,10 +202,20 @@ export const SyncedLyricReel = memo(function SyncedLyricReel({
     [lines],
   );
 
-  // Pre-measure all slot tops/heights ONCE when track, width, font, or layout mode changes.
+  // Pre-measure all slot tops/heights ONCE when track, lines, width, font, or layout mode changes.
   // Intentionally omits `activeSlot` and `renderedHeight` so normal playback performs ZERO layout reads!
   useLayoutEffect(() => {
+    const viewportEl = viewportRef.current;
     const trackEl = trackRef.current;
+    measuredRef.current = {
+      width: viewportEl ? viewportEl.clientWidth : -1,
+      trackHeight: trackEl ? trackEl.offsetHeight : -1,
+    };
+    const nextClientHeight = viewportEl ? viewportEl.clientHeight : 0;
+    if (nextClientHeight > 0) {
+      setRenderedHeight((prev) => (prev === nextClientHeight ? prev : nextClientHeight));
+    }
+
     const count = lineCount + 1;
     const tops = new Array<number>(count);
     const heights = new Array<number>(count);
@@ -195,9 +241,11 @@ export const SyncedLyricReel = memo(function SyncedLyricReel({
       typicalLineHeight,
     });
 
-    setMetrics({ tops, heights, viewportHeight });
+    const nextMetrics: CachedReelMetrics = { tops, heights, viewportHeight };
+    setMetrics((prev) => (reelMetricsEqual(prev, nextMetrics) ? prev : nextMetrics));
   }, [
     trackKey,
+    lines,
     lineCount,
     effectiveFontSize,
     settings.alignment,
@@ -208,7 +256,7 @@ export const SyncedLyricReel = memo(function SyncedLyricReel({
     hasAnyRomanized,
     verticalPad,
     fontFamily,
-    widthTick,
+    measureTick,
   ]);
 
   const effectiveViewportHeight = metrics
@@ -218,20 +266,22 @@ export const SyncedLyricReel = memo(function SyncedLyricReel({
     : 0;
 
   const isTrackChange = prevRenderRef.current.trackKey !== trackKey;
-  const isWidthChange = prevRenderRef.current.widthTick !== widthTick;
+  const isLinesChange = prevRenderRef.current.lines !== lines;
+  const isRemeasure = prevRenderRef.current.measureTick !== measureTick;
   const isHeightResize = prevRenderRef.current.renderedHeight !== renderedHeight;
   const isBigJump = Math.abs(activeSlot - prevRenderRef.current.activeSlot) > 4;
   const skipTransition =
     !metrics ||
     settings.transitionStyle === "instant" ||
     isTrackChange ||
-    isWidthChange ||
+    isLinesChange ||
+    isRemeasure ||
     isHeightResize ||
     isBigJump;
 
   useEffect(() => {
-    prevRenderRef.current = { trackKey, activeSlot, widthTick, renderedHeight };
-  }, [trackKey, activeSlot, widthTick, renderedHeight]);
+    prevRenderRef.current = { trackKey, lines, activeSlot, measureTick, renderedHeight };
+  }, [trackKey, lines, activeSlot, measureTick, renderedHeight]);
 
   const translateY = metrics
     ? computeAnchorTranslateY(

@@ -13,6 +13,7 @@ import type { OverlayStatus, SettingsTab } from "../types/overlay";
 
 interface EditChromeProps {
   status: OverlayStatus;
+  isLocked: boolean;
   actionError?: string | null;
   availableUpdateVersion?: string | null;
   onOpenPanel: (tab: SettingsTab) => void;
@@ -44,6 +45,7 @@ function formatShortcutLabel(shortcut: string): string {
 
 export const EditChrome = memo(function EditChrome({
   status,
+  isLocked,
   actionError = null,
   availableUpdateVersion = null,
   onOpenPanel,
@@ -51,7 +53,7 @@ export const EditChrome = memo(function EditChrome({
   onHide,
   children,
 }: EditChromeProps) {
-  const actionButtons = (
+  const actionButtons = isLocked ? null : (
     <div
       className="relative z-20 flex shrink-0 items-center gap-1"
       onMouseDown={(e) => e.stopPropagation()}
@@ -120,27 +122,40 @@ export const EditChrome = memo(function EditChrome({
     </div>
   );
 
+  // Keep the exact same DOM shell and content-box insets (33px header + 1px border + px-3 py-1.5)
+  // across Locked and Edit Mode so toggling lock never remounts `{children}`, shifts coordinates,
+  // or triggers line re-wrapping.
   return (
-    <div className="@container relative flex h-full w-full flex-col overflow-hidden rounded-xl border border-white/25 bg-neutral-950/50 backdrop-blur-sm">
-      {/* Top Bar: sibling drag region on left, isolated interactive buttons on right */}
-      <header className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-white/10 px-2.5 text-xs text-white/85">
-        <div
-          data-tauri-drag-region
-          className="flex h-full min-w-0 flex-1 cursor-move items-center gap-1.5 overflow-hidden"
-        >
-          <GripHorizontal className="pointer-events-none h-3.5 w-3.5 shrink-0 text-sky-400" />
-          <span className="pointer-events-none hidden truncate font-medium tracking-wide @[350px]:inline">
-            Overlayrical
-          </span>
-          <span className="pointer-events-none hidden shrink-0 rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-white/70 @[440px]:inline">
-            Edit Mode
-          </span>
-        </div>
+    <div
+      className={
+        isLocked
+          ? "pointer-events-none relative flex h-full w-full flex-col overflow-hidden rounded-xl border border-transparent bg-transparent"
+          : "@container relative flex h-full w-full flex-col overflow-hidden rounded-xl border border-white/25 bg-neutral-950/50 backdrop-blur-sm"
+      }
+    >
+      {/* Top Bar: invisible 33px spacer while Locked (click-through via OS), interactive drag bar in Edit Mode */}
+      {isLocked ? (
+        <div aria-hidden="true" className="h-8 shrink-0 border-b border-transparent" />
+      ) : (
+        <header className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-white/10 px-2.5 text-xs text-white/85">
+          <div
+            data-tauri-drag-region
+            className="flex h-full min-w-0 flex-1 cursor-move items-center gap-1.5 overflow-hidden"
+          >
+            <GripHorizontal className="pointer-events-none h-3.5 w-3.5 shrink-0 text-sky-400" />
+            <span className="pointer-events-none hidden truncate font-medium tracking-wide @[350px]:inline">
+              Overlayrical
+            </span>
+            <span className="pointer-events-none hidden shrink-0 rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-white/70 @[440px]:inline">
+              Edit Mode
+            </span>
+          </div>
 
-        {actionButtons}
-      </header>
+          {actionButtons}
+        </header>
+      )}
 
-      {actionError && (
+      {!isLocked && actionError && (
         <div className="shrink-0 truncate border-b border-amber-400/20 bg-amber-500/15 px-3 py-0.5 text-[10px] text-amber-200">
           {actionError}
         </div>
@@ -151,39 +166,43 @@ export const EditChrome = memo(function EditChrome({
         {children}
       </div>
 
-      {/* Edge & Corner Resize Handles */}
-      <div
-        onMouseDown={(e) => handleResizeMouseDown(e, "North")}
-        className="absolute inset-x-3 top-0 z-30 h-[3px] cursor-n-resize"
-      />
-      <div
-        onMouseDown={(e) => handleResizeMouseDown(e, "South")}
-        className="absolute inset-x-3 bottom-0 z-30 h-[3px] cursor-s-resize"
-      />
-      <div
-        onMouseDown={(e) => handleResizeMouseDown(e, "West")}
-        className="absolute inset-y-3 left-0 z-30 w-[3px] cursor-w-resize"
-      />
-      <div
-        onMouseDown={(e) => handleResizeMouseDown(e, "East")}
-        className="absolute inset-y-3 right-0 z-30 w-[3px] cursor-e-resize"
-      />
-      <div
-        onMouseDown={(e) => handleResizeMouseDown(e, "NorthWest")}
-        className="absolute left-0 top-0 z-30 h-2 w-2 cursor-nw-resize"
-      />
-      <div
-        onMouseDown={(e) => handleResizeMouseDown(e, "NorthEast")}
-        className="absolute right-0 top-0 z-30 h-2 w-2 cursor-ne-resize"
-      />
-      <div
-        onMouseDown={(e) => handleResizeMouseDown(e, "SouthWest")}
-        className="absolute bottom-0 left-0 z-30 h-2 w-2 cursor-sw-resize"
-      />
-      <div
-        onMouseDown={(e) => handleResizeMouseDown(e, "SouthEast")}
-        className="absolute bottom-0 right-0 z-30 h-2 w-2 cursor-se-resize"
-      />
+      {/* Edge & Corner Resize Handles (Edit Mode only) */}
+      {!isLocked && (
+        <>
+          <div
+            onMouseDown={(e) => handleResizeMouseDown(e, "North")}
+            className="absolute inset-x-3 top-0 z-30 h-[3px] cursor-n-resize"
+          />
+          <div
+            onMouseDown={(e) => handleResizeMouseDown(e, "South")}
+            className="absolute inset-x-3 bottom-0 z-30 h-[3px] cursor-s-resize"
+          />
+          <div
+            onMouseDown={(e) => handleResizeMouseDown(e, "West")}
+            className="absolute inset-y-3 left-0 z-30 w-[3px] cursor-w-resize"
+          />
+          <div
+            onMouseDown={(e) => handleResizeMouseDown(e, "East")}
+            className="absolute inset-y-3 right-0 z-30 w-[3px] cursor-e-resize"
+          />
+          <div
+            onMouseDown={(e) => handleResizeMouseDown(e, "NorthWest")}
+            className="absolute left-0 top-0 z-30 h-2 w-2 cursor-nw-resize"
+          />
+          <div
+            onMouseDown={(e) => handleResizeMouseDown(e, "NorthEast")}
+            className="absolute right-0 top-0 z-30 h-2 w-2 cursor-ne-resize"
+          />
+          <div
+            onMouseDown={(e) => handleResizeMouseDown(e, "SouthWest")}
+            className="absolute bottom-0 left-0 z-30 h-2 w-2 cursor-sw-resize"
+          />
+          <div
+            onMouseDown={(e) => handleResizeMouseDown(e, "SouthEast")}
+            className="absolute bottom-0 right-0 z-30 h-2 w-2 cursor-se-resize"
+          />
+        </>
+      )}
     </div>
   );
 });

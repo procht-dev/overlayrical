@@ -31,12 +31,47 @@ pub fn classify_foreground_change(
     }
 }
 
+/// Returns true when a foreground window is a transient Windows shell overlay (Start menu,
+/// Search, notifications, lock screen, or the Alt-Tab task switcher) that should NOT replace
+/// the active user application for per-app layout profiles or blacklisting.
+pub fn is_transient_shell_window(process_name: &str, class_name: &str, window_title: &str) -> bool {
+    const TRANSIENT_PROCESSES: &[&str] = &[
+        "shellexperiencehost.exe",
+        "startmenuexperiencehost.exe",
+        "searchhost.exe",
+        "textinputhost.exe",
+        "lockapp.exe",
+    ];
+    if TRANSIENT_PROCESSES.contains(&process_name) {
+        return true;
+    }
+
+    if process_name == "explorer.exe" {
+        const TRANSIENT_EXPLORER_CLASSES: &[&str] = &[
+            "MultitaskingViewFrame",
+            "TaskSwitcherWnd",
+            "XamlExplorerHostIslandWindow",
+            "ForegroundStaging",
+            "TaskListThumbnailWnd",
+        ];
+        if TRANSIENT_EXPLORER_CLASSES.contains(&class_name)
+            || window_title.eq_ignore_ascii_case("Task Switching")
+            || window_title.eq_ignore_ascii_case("Window Switching")
+        {
+            return true;
+        }
+    }
+
+    false
+}
+
 #[cfg(target_os = "windows")]
 mod win_impl {
     use std::{
         collections::BTreeSet,
         path::Path,
-        sync::atomic::{AtomicU32, Ordering},
+        sync::atomic::{AtomicU32, AtomicU64, Ordering},
+        time::Duration,
     };
 
     use tauri::Emitter;
@@ -51,9 +86,10 @@ mod win_impl {
             UI::{
                 Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK},
                 WindowsAndMessaging::{
-                    EnumWindows, GetForegroundWindow, GetMessageW, GetWindowTextLengthW,
-                    GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, PostThreadMessageW,
-                    EVENT_SYSTEM_FOREGROUND, MSG, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+                    EnumWindows, GetClassNameW, GetForegroundWindow, GetMessageW,
+                    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
+                    IsWindowVisible, PostThreadMessageW, EVENT_SYSTEM_FOREGROUND,
+                    EVENT_SYSTEM_MINIMIZEEND, MSG, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
                     WM_QUIT,
                 },
             },
@@ -61,22 +97,15 @@ mod win_impl {
     };
 
     use super::{
-        classify_foreground_change, ForegroundApp, APP_HANDLE, CURRENT_FOREGROUND,
-        EVENT_FOREGROUND_CHANGED,
+        classify_foreground_change, is_transient_shell_window, ForegroundApp, APP_HANDLE,
+        CURRENT_FOREGROUND, EVENT_FOREGROUND_CHANGED,
     };
     use crate::state::{
         is_settings_window_visible, lock_or_recover, MAIN_WINDOW_LABEL, SETTINGS_WINDOW_LABEL,
     };
 
     static WATCHER_THREAD_ID: AtomicU32 = AtomicU32::new(0);
-
-    const TRANSIENT_SHELL_PROCESSES: &[&str] = &[
-        "shellexperiencehost.exe",
-        "startmenuexperiencehost.exe",
-        "searchhost.exe",
-        "textinputhost.exe",
-        "lockapp.exe",
-    ];
+    static FOREGROUND_SETTLE_GEN: AtomicU64 = AtomicU64::new(0);
 
     const IGNORED_SYSTEM_PROCESSES: &[&str] = &[
         "applicationframehost.exe",
@@ -100,9 +129,9 @@ mod win_impl {
 
                 // Capture initial foreground window cleanly.
                 let initial = GetForegroundWindow();
-                handle_foreground_hwnd(initial);
+                handle_foreground_hwnd(initial, false);
 
-                let hook = SetWinEventHook(
+                let fg_hook = SetWinEventHook(
                     EVENT_SYSTEM_FOREGROUND,
                     EVENT_SYSTEM_FOREGROUND,
                     None,
@@ -112,27 +141,64 @@ mod win_impl {
                     WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
                 );
 
-                if hook.is_invalid() {
+                if fg_hook.is_invalid() {
                     WATCHER_THREAD_ID.store(0, Ordering::Release);
                     return;
                 }
 
-                // Blocking OS message loop: 0% idle CPU, wakes strictly on foreground switch.
+                // Also catch windows restored from minimized state via Alt-Tab or taskbar click.
+                let restore_hook = SetWinEventHook(
+                    EVENT_SYSTEM_MINIMIZEEND,
+                    EVENT_SYSTEM_MINIMIZEEND,
+                    None,
+                    Some(win_event_proc),
+                    0,
+                    0,
+                    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+                );
+
+                // Blocking OS message loop: 0% idle CPU, wakes strictly on foreground/restore events.
                 let mut msg = MSG::default();
                 while GetMessageW(&mut msg, None, 0, 0).as_bool() {}
 
-                let _ = UnhookWinEvent(hook);
+                if !restore_hook.is_invalid() {
+                    let _ = UnhookWinEvent(restore_hook);
+                }
+                let _ = UnhookWinEvent(fg_hook);
                 WATCHER_THREAD_ID.store(0, Ordering::Release);
             });
     }
 
     pub fn stop() {
+        FOREGROUND_SETTLE_GEN.fetch_add(1, Ordering::AcqRel);
         let tid = WATCHER_THREAD_ID.swap(0, Ordering::AcqRel);
         if tid != 0 {
             unsafe {
                 let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0));
             }
         }
+    }
+
+    /// Re-queries the live OS foreground window (e.g., right after locking Edit Mode)
+    /// without blocking the caller or polling in the background.
+    pub fn refresh_now() {
+        schedule_foreground_settle();
+        unsafe {
+            handle_foreground_hwnd(GetForegroundWindow(), false);
+        }
+    }
+
+    fn schedule_foreground_settle() {
+        let gen_id = FOREGROUND_SETTLE_GEN.fetch_add(1, Ordering::AcqRel) + 1;
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            if FOREGROUND_SETTLE_GEN.load(Ordering::Acquire) != gen_id {
+                return;
+            }
+            unsafe {
+                handle_foreground_hwnd(GetForegroundWindow(), false);
+            }
+        });
     }
 
     unsafe extern "system" fn win_event_proc(
@@ -144,10 +210,21 @@ mod win_impl {
         _id_thread: u32,
         _time: u32,
     ) {
-        handle_foreground_hwnd(hwnd);
+        let target = if hwnd.0.is_null() {
+            GetForegroundWindow()
+        } else {
+            hwnd
+        };
+        handle_foreground_hwnd(target, true);
     }
 
-    unsafe fn handle_foreground_hwnd(hwnd: HWND) {
+    unsafe fn handle_foreground_hwnd(hwnd: HWND, allow_settle: bool) {
+        if allow_settle {
+            // Re-sample GetForegroundWindow() once after 120ms so rapid Windows 11 Alt-Tab
+            // transitions (which can fire a transient/null HWND before focus settles) always
+            // converge on the final target app in a single Alt-Tab.
+            schedule_foreground_settle();
+        }
         if hwnd.0.is_null() {
             return;
         }
@@ -161,11 +238,20 @@ mod win_impl {
         let Some(process_name) = query_process_basename(pid) else {
             return;
         };
-        if TRANSIENT_SHELL_PROCESSES.contains(&process_name.as_str()) {
+        let class_name = read_window_class(hwnd);
+        let window_title = read_window_title(hwnd);
+        if is_transient_shell_window(&process_name, &class_name, &window_title) {
             return;
         }
 
-        let window_title = read_window_title(hwnd);
+        // Always re-assert topmost Z-order on non-transient focus restore (even if the process
+        // name didn't change, e.g., bouncing from Alt-Tab/Start Menu straight back to a game).
+        if allow_settle {
+            if let Some(app) = APP_HANDLE.get() {
+                crate::window::schedule_topmost_reassert(app);
+            }
+        }
+
         let next = ForegroundApp {
             process_name,
             window_title,
@@ -185,6 +271,9 @@ mod win_impl {
                 // Main overlay only uses `process_name` for blacklist/profile resolution.
                 if process_changed {
                     let _ = app.emit_to(MAIN_WINDOW_LABEL, EVENT_FOREGROUND_CHANGED, &next);
+                    if !allow_settle {
+                        crate::window::schedule_topmost_reassert(app);
+                    }
                 }
                 // Settings window shows process + title on Apps tab; only emit when visible.
                 if is_settings_window_visible(app) {
@@ -216,6 +305,15 @@ mod win_impl {
             .and_then(|s| s.to_str())
             .map(|s| s.to_ascii_lowercase())
             .filter(|s| !s.is_empty())
+    }
+
+    unsafe fn read_window_class(hwnd: HWND) -> String {
+        let mut buf = [0u16; 128];
+        let copied = GetClassNameW(hwnd, &mut buf);
+        if copied <= 0 {
+            return String::new();
+        }
+        String::from_utf16_lossy(&buf[..copied as usize])
     }
 
     unsafe fn read_window_title(hwnd: HWND) -> String {
@@ -274,6 +372,11 @@ pub fn stop_foreground_watcher() {
     win_impl::stop();
 }
 
+pub fn refresh_current_foreground() {
+    #[cfg(target_os = "windows")]
+    win_impl::refresh_now();
+}
+
 #[tauri::command]
 pub fn get_foreground_app() -> Option<ForegroundApp> {
     lock_or_recover(&CURRENT_FOREGROUND).clone()
@@ -325,5 +428,39 @@ mod tests {
             classify_foreground_change(Some(&chrome_tab2), &game),
             (true, true)
         );
+    }
+
+    #[test]
+    fn filters_transient_alt_tab_and_shell_windows_only() {
+        assert!(is_transient_shell_window(
+            "explorer.exe",
+            "MultitaskingViewFrame",
+            "Task Switching"
+        ));
+        assert!(is_transient_shell_window(
+            "explorer.exe",
+            "XamlExplorerHostIslandWindow",
+            ""
+        ));
+        assert!(is_transient_shell_window(
+            "startmenuexperiencehost.exe",
+            "Windows.UI.Core.CoreWindow",
+            "Start"
+        ));
+        assert!(!is_transient_shell_window(
+            "explorer.exe",
+            "CabinetWClass",
+            "Downloads"
+        ));
+        assert!(!is_transient_shell_window(
+            "explorer.exe",
+            "Progman",
+            "Program Manager"
+        ));
+        assert!(!is_transient_shell_window(
+            "cyberpunk2077.exe",
+            "W2ViewportClass",
+            "Cyberpunk 2077"
+        ));
     }
 }

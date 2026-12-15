@@ -39,7 +39,7 @@ Overlayrical floats real-time, synced song lyrics directly over your desktop, br
 
 ### 1. Download & Run (Windows 10/11)
 
-1. Download the latest Windows installer (`Overlayrical_1.0.0_x64-setup.exe`) from the [GitHub Releases](https://github.com/procht-dev/overlayrical/releases) page and run it.
+1. Download the latest Windows installer (`Overlayrical_1.0.1_x64-setup.exe`) from the [GitHub Releases](https://github.com/procht-dev/overlayrical/releases) page and run it.
 2. Launch **Overlayrical** (if Windows SmartScreen prompts on first launch for an unsigned app, click **More info → Run anyway**).
 3. Play any song in Spotify, YouTube Music, or another Windows media player—lyrics appear automatically.
 

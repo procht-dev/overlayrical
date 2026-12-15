@@ -104,6 +104,8 @@ pub fn run() {
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
+            window::cancel_settings_destroy();
+            window::cancel_topmost_reassert();
             shortcut::unregister_all(app_handle);
             coordinator::shutdown(app_handle);
             foreground::stop_foreground_watcher();

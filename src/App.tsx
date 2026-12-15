@@ -42,7 +42,7 @@ function MainOverlay() {
   const availableUpdateVersion = hasVisibleUpdateNotice(update) ? update.availableVersion : null;
 
   // Never overwrite saved floating windowBounds while locked (programmatic profile moves only).
-  const { settings } = useSettings({
+  const { settings, loaded: settingsLoaded } = useSettings({
     trackWindowBounds: true,
     suspendBoundsSave: status.isLocked,
   });
@@ -54,14 +54,33 @@ function MainOverlay() {
 
   // Dynamically apply per-app window bounds when switching apps in Locked mode,
   // and cleanly restore base bounds whenever returning to base or unlocking into Edit Mode.
-  const lastProfileKeyRef = useRef<string>("__base__");
+  // Never re-apply while unlocked on `__base__` so manual user dragging is never fought.
+  const lastProfileKeyRef = useRef<string | null>(null);
+  const lastLockedBoundsSigRef = useRef<string | null>(null);
   useEffect(() => {
+    if (!settingsLoaded) return;
     const targetKey = status.isLocked ? (activeProfileApp ?? "__base__") : "__base__";
-    if (targetKey === lastProfileKeyRef.current) return;
-    lastProfileKeyRef.current = targetKey;
+    const keyChanged = targetKey !== lastProfileKeyRef.current;
+    const b = effectiveSettings.windowBounds;
+    const lockedSig = status.isLocked && b ? `${targetKey}:${b.x},${b.y},${b.width},${b.height}` : null;
+    // Skip re-applying bounds when locking/unlocking while staying on `__base__` so the
+    // already-floating window never snaps back to stale debounced coordinates.
+    const lockedProfileBoundsChanged =
+      status.isLocked && activeProfileApp !== null && lockedSig !== lastLockedBoundsSigRef.current;
 
-    if (effectiveSettings.windowBounds) {
-      const b = effectiveSettings.windowBounds;
+    if (!keyChanged && !lockedProfileBoundsChanged) return;
+    const wasUninitialized = lastProfileKeyRef.current === null;
+    lastProfileKeyRef.current = targetKey;
+    if (status.isLocked) {
+      lastLockedBoundsSigRef.current = lockedSig;
+    } else {
+      lastLockedBoundsSigRef.current = null;
+    }
+
+    // On initial hydration into `__base__`, Rust `restore_saved_settings` already positioned it.
+    if (wasUninitialized && targetKey === "__base__") return;
+
+    if (b) {
       void invoke("apply_window_bounds", {
         x: b.x,
         y: b.y,
@@ -69,7 +88,7 @@ function MainOverlay() {
         height: b.height,
       }).catch(() => {});
     }
-  }, [status.isLocked, activeProfileApp, effectiveSettings.windowBounds]);
+  }, [settingsLoaded, status.isLocked, activeProfileApp, effectiveSettings.windowBounds]);
 
   useActiveCustomFont(effectiveSettings.font);
 
@@ -213,24 +232,17 @@ function MainOverlay() {
     </div>
   );
 
-  if (status.isLocked) {
-    return (
-      <main
-        className={`flex h-full w-full items-center justify-center overflow-hidden bg-transparent px-2 transition-all duration-300 ease-in-out ${
-          hideLockedOverlay
-            ? "translate-y-1.5 opacity-0"
-            : "translate-y-0 opacity-100"
-        }`}
-      >
-        {content}
-      </main>
-    );
-  }
-
+  // Single persistent React tree: never wrap/unwrap `{content}` on lock changes and never use
+  // `transition-all` on layout containers so `<SyncedLyricReel>` stays mounted with 0px shift.
   return (
-    <main className="h-full w-full bg-transparent p-1">
+    <main
+      className={`h-full w-full overflow-hidden bg-transparent p-1 transition-[opacity,transform] duration-300 ease-in-out ${
+        hideLockedOverlay ? "translate-y-1.5 opacity-0" : "translate-y-0 opacity-100"
+      }`}
+    >
       <EditChrome
         status={status}
+        isLocked={status.isLocked}
         actionError={actionError}
         availableUpdateVersion={availableUpdateVersion}
         onOpenPanel={handleOpenPanel}
