@@ -115,7 +115,7 @@ export function useLyricSync(
       const idx = findActiveLineIndex(lyrics.lines, clampedPos);
       commitIndex(idx);
 
-      const delayMs = computeNextLineDelayMs(lyrics.lines, idx, clampedPos);
+      const delayMs = computeNextLineDelayMs(lyrics.lines, idx, clampedPos, durationMs);
       if (delayMs !== null) {
         timerId = window.setTimeout(scheduleNext, delayMs);
       }
@@ -129,7 +129,15 @@ export function useLyricSync(
         window.clearTimeout(timerId);
       }
     };
-  }, [paused, media.status, media.track?.durationMs, lyrics, offsetMs]);
+  }, [
+    paused,
+    media.status,
+    media.positionMs,
+    media.anchorTimestampMs,
+    media.track?.durationMs,
+    lyrics,
+    offsetMs,
+  ]);
 
   return activeIndex;
 }

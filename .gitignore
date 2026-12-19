@@ -1,5 +1,7 @@
-# Local reference docs
+# Local reference docs & agent customizations
 md/
+AGENTS.md
+.agents/
 
 # Node / Frontend
 node_modules/

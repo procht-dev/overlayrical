@@ -132,7 +132,7 @@ export const LyricDisplay = memo(function LyricDisplay({
         className={`flex w-full flex-col justify-center px-3 ${alignClass}`}
         style={{ fontFamily }}
       >
-        <p className="font-semibold transition-all duration-300 ease-in-out" style={activeStyle}>
+        <p className="font-semibold transition-colors duration-300 ease-in-out" style={activeStyle}>
           ♪ Instrumental
         </p>
       </div>

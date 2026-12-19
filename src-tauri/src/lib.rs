@@ -80,6 +80,9 @@ pub fn run() {
             // Restore saved window bounds & custom shortcut from settings.json if present.
             let configured_shortcut = window::restore_saved_settings(handle);
 
+            // Default Windows startup to On once on first launch of an installed build.
+            autostart::ensure_default_enabled(handle);
+
             // Register global shortcut (non-fatal if already owned by another app).
             let status = shortcut::register_toggle_shortcut(handle, &configured_shortcut);
             if let Some(ref err) = status.shortcut_error {

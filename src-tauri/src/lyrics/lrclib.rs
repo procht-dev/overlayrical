@@ -140,37 +140,49 @@ impl LrclibClient {
                     source: Some("lrclib-get"),
                 });
             }
-            plain_fallback = Some(record);
+            if has_plain_lyrics(&record) {
+                plain_fallback = Some(record);
+            }
         }
 
         // Spotify SMTC album names often differ from LRCLIB (e.g. Deluxe / missing); retry without album.
         if album.is_some_and(|a| !a.trim().is_empty()) {
-            if let Some(record) = self.try_get_exact(artist, track, None, duration_sec).await? {
-                if is_synced_or_instrumental(&record) {
-                    return Ok(FetchOutcome {
-                        record: Some(record),
-                        source: Some("lrclib-get"),
-                    });
+            match self.try_get_exact(artist, track, None, duration_sec).await {
+                Ok(Some(record)) => {
+                    if is_synced_or_instrumental(&record) {
+                        return Ok(FetchOutcome {
+                            record: Some(record),
+                            source: Some("lrclib-get"),
+                        });
+                    }
+                    if plain_fallback.is_none() && has_plain_lyrics(&record) {
+                        plain_fallback = Some(record);
+                    }
                 }
-                if plain_fallback.is_none() {
-                    plain_fallback = Some(record);
-                }
+                Ok(None) => {}
+                Err(_) if plain_fallback.is_some() => {}
+                Err(err) => return Err(err),
             }
         }
 
         // Spotify SMTC joins multiple artists ("Artist A, Artist B"); retry primary artist.
         let primary = extract_primary_artist(artist);
         if !primary.eq_ignore_ascii_case(artist.trim()) && !primary.is_empty() {
-            if let Some(record) = self.try_get_exact(primary, track, None, duration_sec).await? {
-                if is_synced_or_instrumental(&record) {
-                    return Ok(FetchOutcome {
-                        record: Some(record),
-                        source: Some("lrclib-get"),
-                    });
+            match self.try_get_exact(primary, track, None, duration_sec).await {
+                Ok(Some(record)) => {
+                    if is_synced_or_instrumental(&record) {
+                        return Ok(FetchOutcome {
+                            record: Some(record),
+                            source: Some("lrclib-get"),
+                        });
+                    }
+                    if plain_fallback.is_none() && has_plain_lyrics(&record) {
+                        plain_fallback = Some(record);
+                    }
                 }
-                if plain_fallback.is_none() {
-                    plain_fallback = Some(record);
-                }
+                Ok(None) => {}
+                Err(_) if plain_fallback.is_some() => {}
+                Err(err) => return Err(err),
             }
         }
 
@@ -268,18 +280,26 @@ fn has_synced_lyrics(record: &LrclibRecord) -> bool {
         .is_some_and(|s| !s.trim().is_empty())
 }
 
+fn has_plain_lyrics(record: &LrclibRecord) -> bool {
+    record
+        .plain_lyrics
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty())
+}
+
 fn is_synced_or_instrumental(record: &LrclibRecord) -> bool {
     has_synced_lyrics(record) || record.instrumental
 }
 
 /// Chooses between a plain-only `/api/get` exact match and the best `/api/search` candidate,
-/// upgrading to `/api/search` whenever it yields synced lyrics.
+/// upgrading to `/api/search` whenever it yields synced or instrumental lyrics.
 fn resolve_exact_or_search(
     plain_fallback: Option<LrclibRecord>,
     search_best: Option<LrclibRecord>,
 ) -> FetchOutcome {
+    let valid_fallback = plain_fallback.filter(|r| is_synced_or_instrumental(r) || has_plain_lyrics(r));
     if let Some(best) = search_best {
-        if has_synced_lyrics(&best) || plain_fallback.is_none() {
+        if is_synced_or_instrumental(&best) || valid_fallback.is_none() {
             return FetchOutcome {
                 record: Some(best),
                 source: Some("lrclib-search"),
@@ -287,8 +307,8 @@ fn resolve_exact_or_search(
         }
     }
     FetchOutcome {
-        source: plain_fallback.as_ref().map(|_| "lrclib-get"),
-        record: plain_fallback,
+        source: valid_fallback.as_ref().map(|_| "lrclib-get"),
+        record: valid_fallback,
     }
 }
 
@@ -366,14 +386,26 @@ fn strip_trailing_noise_group(
 }
 
 /// Extracts the primary artist from multi-artist strings like `"Artist A, Artist B"` or `"Artist A feat. B"`.
+/// Matches pure-ASCII separators directly against UTF-8 bytes so Unicode case expansion
+/// (e.g., Turkish `'İ'` -> `"i\u{0307}"`) never shifts slice offsets or panics on char boundaries.
 pub fn extract_primary_artist(artist: &str) -> &str {
     let trimmed = artist.trim();
-    let lower = trimmed.to_lowercase();
-
+    let bytes = trimmed.as_bytes();
     let mut earliest: Option<usize> = None;
+
     for sep in [",", ";", " feat.", " ft.", " featuring ", " & ", " x "] {
-        if let Some(idx) = lower.find(sep) {
-            earliest = Some(earliest.map_or(idx, |e| e.min(idx)));
+        let sep_bytes = sep.as_bytes();
+        if bytes.len() < sep_bytes.len() {
+            continue;
+        }
+        let limit = earliest
+            .unwrap_or(bytes.len())
+            .min(bytes.len() - sep_bytes.len() + 1);
+        for i in 0..limit {
+            if bytes[i..i + sep_bytes.len()].eq_ignore_ascii_case(sep_bytes) {
+                earliest = Some(i);
+                break;
+            }
         }
     }
 
@@ -381,6 +413,35 @@ pub fn extract_primary_artist(artist: &str) -> &str {
         Some(idx) if idx > 0 => trimmed[..idx].trim(),
         _ => trimmed,
     }
+}
+
+/// Matches a lowercase keyword on alphanumeric word boundaries so studio titles/albums
+/// like `"Discovery"`, `"Recovery"`, or `"Alive"` never trip `"cover"` / `"live"` penalties.
+fn contains_keyword_boundary(haystack: &str, keyword: &str) -> bool {
+    if keyword.is_empty() || haystack.len() < keyword.len() {
+        return false;
+    }
+    let mut start = 0;
+    while let Some(rel) = haystack[start..].find(keyword) {
+        let idx = start + rel;
+        let end = idx + keyword.len();
+        let before_ok = haystack[..idx]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric());
+        let after_ok = haystack[end..]
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_alphanumeric());
+        if before_ok && after_ok {
+            return true;
+        }
+        start = haystack[idx..]
+            .chars()
+            .next()
+            .map_or(haystack.len(), |c| idx + c.len_utf8());
+    }
+    false
 }
 
 /// Normalizes text for fuzzy comparison (lowercase, collapses punctuation/whitespace).
@@ -528,10 +589,10 @@ fn score_candidate(record: &LrclibRecord, target: &PreparedTarget) -> (u32, u8, 
         cand_title.to_lowercase(),
         cand_album.to_lowercase()
     );
-    let variant_penalty = if VARIANT_KEYWORDS
-        .iter()
-        .any(|kw| cand_combined.contains(kw) && !target.combined_lower.contains(kw))
-    {
+    let variant_penalty = if VARIANT_KEYWORDS.iter().any(|kw| {
+        contains_keyword_boundary(&cand_combined, kw)
+            && !contains_keyword_boundary(&target.combined_lower, kw)
+    }) {
         25
     } else {
         0
@@ -805,5 +866,80 @@ mod tests {
             false,
         )];
         assert!(select_best_match(candidates, Some(200)).is_none());
+    }
+
+    #[test]
+    fn extracts_primary_artist_safely_with_case_expanding_unicode() {
+        assert_eq!(
+            extract_primary_artist("İrem Derici, Mustafa Ceceli"),
+            "İrem Derici"
+        );
+        assert_eq!(
+            extract_primary_artist("BİRİKİM, Şanışer"),
+            "BİRİKİM"
+        );
+        assert_eq!(
+            extract_primary_artist("İİİ FEAT. Guest"),
+            "İİİ"
+        );
+    }
+
+    #[test]
+    fn ignores_empty_stub_fallback_in_resolve_exact_or_search() {
+        let empty_stub = make_record(1, "Song", "Artist", None, Some(200.0), None, None, false);
+        let plain_search = make_record(
+            2,
+            "Song",
+            "Artist",
+            Some("Album"),
+            Some(200.0),
+            None,
+            Some("valid plain"),
+            false,
+        );
+        let res = resolve_exact_or_search(Some(empty_stub), Some(plain_search));
+        assert_eq!(res.record.as_ref().map(|r| r.id), Some(2));
+        assert_eq!(res.source, Some("lrclib-search"));
+    }
+
+    #[test]
+    fn variant_keywords_respect_word_boundaries_for_studio_albums() {
+        let candidates = vec![
+            make_record(
+                1,
+                "Harder, Better, Faster, Stronger",
+                "Daft Punk",
+                Some("Discovery"),
+                Some(224.0),
+                Some("[00:01.00]synced studio"),
+                None,
+                false,
+            ),
+            make_record(
+                2,
+                "Harder, Better, Faster, Stronger",
+                "Daft Punk",
+                None,
+                Some(224.0),
+                None,
+                Some("plain single"),
+                false,
+            ),
+        ];
+        // "Discovery" contains "cover" as a substring, so it must NOT be penalized as a cover.
+        let picked = select_best_match_for_query(
+            candidates,
+            "Daft Punk",
+            "Harder, Better, Faster, Stronger",
+            None,
+            Some(224),
+        )
+        .expect("discovery synced");
+        assert_eq!(picked.id, 1);
+
+        assert!(!contains_keyword_boundary("recovery alive deliverance", "cover"));
+        assert!(!contains_keyword_boundary("recovery alive deliverance", "live"));
+        assert!(contains_keyword_boundary("song (live at budokan)", "live"));
+        assert!(contains_keyword_boundary("song - piano cover", "cover"));
     }
 }

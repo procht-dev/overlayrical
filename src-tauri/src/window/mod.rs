@@ -33,6 +33,8 @@ const SETTINGS_IDLE_DESTROY_SECS: u64 = 60;
 static ACTIVE_SETTINGS_TAB: Mutex<Option<String>> = Mutex::new(None);
 static SETTINGS_CREATE_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 static SETTINGS_IDLE_GEN: AtomicU64 = AtomicU64::new(0);
+static SETTINGS_SHOW_GEN: AtomicU64 = AtomicU64::new(0);
+static SETTINGS_DESTROY_SIGNAL: Mutex<Option<tokio::sync::oneshot::Sender<()>>> = Mutex::new(None);
 #[cfg(target_os = "windows")]
 static TOPMOST_GENERATION: AtomicU64 = AtomicU64::new(0);
 
@@ -42,6 +44,15 @@ fn settings_create_lock() -> &'static tokio::sync::Mutex<()> {
 
 fn should_destroy_idle_settings(expected_gen: u64, current_gen: u64, is_visible: bool) -> bool {
     expected_gen == current_gen && !is_visible
+}
+
+fn should_show_settings_after_build(
+    expected_gen: u64,
+    current_gen: u64,
+    is_locked: bool,
+    is_visible: bool,
+) -> bool {
+    expected_gen == current_gen && !is_locked && is_visible
 }
 
 /// Cancels any pending idle-destroy timer for the detached Settings WebView2.
@@ -72,9 +83,16 @@ fn schedule_settings_destroy(app: &AppHandle) {
             return;
         }
 
-        let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+        // Register a oneshot before invoking `destroy()` so we hold `settings_create_lock`
+        // until `WindowEvent::Destroyed` confirms Tauri has removed `"settings"` from its
+        // window registry (since `WebviewWindow::destroy()` enqueues destruction asynchronously).
+        let (destroyed_tx, destroyed_rx) = tokio::sync::oneshot::channel::<()>();
+        *lock_or_recover(&SETTINGS_DESTROY_SIGNAL) = Some(destroyed_tx);
+
+        let (invoked_tx, invoked_rx) = tokio::sync::oneshot::channel::<bool>();
         let main_handle = handle.clone();
         let queued = handle.run_on_main_thread(move || {
+            let mut did_destroy = false;
             if let Some(current_win) = main_handle.get_webview_window(SETTINGS_WINDOW_LABEL) {
                 if should_destroy_idle_settings(
                     gen_id,
@@ -82,14 +100,15 @@ fn schedule_settings_destroy(app: &AppHandle) {
                     current_win.is_visible().unwrap_or(false),
                 ) {
                     // `destroy()` bypasses `CloseRequested`'s `api.prevent_close()`.
-                    let _ = current_win.destroy();
+                    did_destroy = current_win.destroy().is_ok();
                 }
             }
-            let _ = done_tx.send(());
+            let _ = invoked_tx.send(did_destroy);
         });
-        if queued.is_ok() {
-            let _ = done_rx.await;
+        if queued.is_ok() && matches!(invoked_rx.await, Ok(true)) {
+            let _ = tokio::time::timeout(Duration::from_secs(2), destroyed_rx).await;
         }
+        *lock_or_recover(&SETTINGS_DESTROY_SIGNAL) = None;
     });
 }
 
@@ -153,13 +172,19 @@ async fn ensure_settings_window(app: &AppHandle) -> Result<WebviewWindow, String
 
         let win_clone = win.clone();
         let app_for_close = app_clone.clone();
-        win.on_window_event(move |event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+        win.on_window_event(move |event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
                 let _ = win_clone.hide();
                 let _ = app_for_close.emit_to(SETTINGS_WINDOW_LABEL, EVENT_SETTINGS_VISIBILITY, false);
                 schedule_settings_destroy(&app_for_close);
             }
+            WindowEvent::Destroyed => {
+                if let Some(tx) = lock_or_recover(&SETTINGS_DESTROY_SIGNAL).take() {
+                    let _ = tx.send(());
+                }
+            }
+            _ => {}
         });
 
         Ok::<WebviewWindow, String>(win)
@@ -225,6 +250,9 @@ fn position_settings_relative_to_main(app: &AppHandle, settings_win: &WebviewWin
 }
 
 pub fn hide_settings_window(app: &AppHandle) {
+    // Always invalidate any in-flight cold `show_settings_window` build, even if the
+    // Settings window does not exist yet or is still hidden.
+    SETTINGS_SHOW_GEN.fetch_add(1, Ordering::AcqRel);
     if let Some(win) = app.get_webview_window(SETTINGS_WINDOW_LABEL) {
         if !win.is_visible().unwrap_or(false) {
             return;
@@ -237,13 +265,29 @@ pub fn hide_settings_window(app: &AppHandle) {
 
 /// Opens (or focuses) the detached Settings window on the requested tab (`"settings"` | `"apps"` | `"lyrics"`),
 /// positioned reactively relative to the main lyrics overlay inside the monitor work area.
-pub async fn show_settings_window(app: &AppHandle, tab: &str) -> Result<(), String> {
+/// Returns `Ok(true)` if shown, or `Ok(false)` if superseded by Lock/Hide during a cold build.
+pub async fn show_settings_window(app: &AppHandle, tab: &str) -> Result<bool, String> {
+    let show_gen = SETTINGS_SHOW_GEN.fetch_add(1, Ordering::AcqRel) + 1;
     cancel_settings_destroy();
     // Store requested tab BEFORE lazily creating the window so initial `get_settings_tab`
     // sees the right tab with zero first-open race.
     *lock_or_recover(&ACTIVE_SETTINGS_TAB) = Some(tab.to_string());
 
     let win = ensure_settings_window(app).await?;
+    let status = app.state::<OverlayState>().snapshot();
+    if !should_show_settings_after_build(
+        show_gen,
+        SETTINGS_SHOW_GEN.load(Ordering::Acquire),
+        status.is_locked,
+        status.is_visible,
+    ) {
+        if !win.is_visible().unwrap_or(false) {
+            schedule_settings_destroy(app);
+        }
+        return Ok(false);
+    }
+
+    cancel_settings_destroy();
     position_settings_relative_to_main(app, &win);
     let _ = win.unminimize();
     let _ = win.set_always_on_top(true);
@@ -252,7 +296,7 @@ pub async fn show_settings_window(app: &AppHandle, tab: &str) -> Result<(), Stri
 
     let _ = app.emit_to(SETTINGS_WINDOW_LABEL, EVENT_SETTINGS_VISIBILITY, true);
     let _ = app.emit_to(SETTINGS_WINDOW_LABEL, EVENT_SETTINGS_TAB, tab);
-    Ok(())
+    Ok(true)
 }
 
 /// Applies the lock state to the main overlay window (`set_ignore_cursor_events`),
@@ -408,8 +452,7 @@ pub async fn toggle_settings_window(app: AppHandle, tab: Option<String>) -> Resu
         }
     }
 
-    show_settings_window(&app, &requested_tab).await?;
-    Ok(true)
+    show_settings_window(&app, &requested_tab).await
 }
 
 #[tauri::command]
@@ -591,5 +634,13 @@ mod tests {
         assert!(!should_destroy_idle_settings(3, 4, false));
         assert!(!should_destroy_idle_settings(3, 3, true));
         assert!(!should_destroy_idle_settings(3, 4, true));
+    }
+
+    #[test]
+    fn settings_show_guard_blocks_stale_or_locked_or_hidden_builds() {
+        assert!(should_show_settings_after_build(2, 2, false, true));
+        assert!(!should_show_settings_after_build(2, 3, false, true));
+        assert!(!should_show_settings_after_build(2, 2, true, true));
+        assert!(!should_show_settings_after_build(2, 2, false, false));
     }
 }

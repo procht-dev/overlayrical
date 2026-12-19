@@ -1,7 +1,11 @@
 use std::path::Path;
 
+use tauri::AppHandle;
+
 #[cfg(target_os = "windows")]
 const RUN_VALUE_NAME: &str = "Overlayrical";
+#[cfg(target_os = "windows")]
+const AUTO_START_INITIALIZED_KEY: &str = "autoStartInitialized";
 
 /// Formats an executable path as a quoted Windows Registry `Run` command value,
 /// stripping any verbatim `\\?\` prefix so Windows shell startup executes it reliably.
@@ -21,8 +25,59 @@ pub fn is_run_value_enabled(raw_value: &str) -> bool {
     !trimmed.is_empty()
 }
 
+/// Returns true when running directly out of a Cargo build directory (`target\debug` or
+/// `target\release`) so local dev runs and smoke tests never register build-tree binaries
+/// in Windows startup or consume the user's first-run initialization flag.
+pub fn is_cargo_build_artifact_path(exe_path: &Path) -> bool {
+    let normalized = exe_path
+        .to_string_lossy()
+        .replace('/', "\\")
+        .to_ascii_lowercase();
+    normalized.contains("\\target\\debug\\") || normalized.contains("\\target\\release\\")
+}
+
+/// Decides whether first-run auto-start initialization should register Overlayrical on
+/// Windows startup (defaulting to On once, never overriding a user who turned it Off).
+pub fn should_apply_default_auto_start(already_initialized: bool, exe_path: &Path) -> bool {
+    !already_initialized && !is_cargo_build_artifact_path(exe_path)
+}
+
+/// Enables Windows startup once on first launch of an installed build, persisting
+/// `autoStartInitialized` in `settings.json` so manually turning it Off persists forever.
+pub fn ensure_default_enabled(app: &AppHandle) {
+    #[cfg(target_os = "windows")]
+    {
+        use tauri_plugin_store::StoreExt;
+
+        use crate::state::SETTINGS_STORE_FILE;
+
+        let Ok(store) = app.store(SETTINGS_STORE_FILE) else {
+            return;
+        };
+        let already_initialized = store
+            .get(AUTO_START_INITIALIZED_KEY)
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let Ok(exe_path) = std::env::current_exe() else {
+            return;
+        };
+        if !should_apply_default_auto_start(already_initialized, &exe_path) {
+            return;
+        }
+
+        let enabled_now = win_impl::is_enabled().unwrap_or(false);
+        if enabled_now || win_impl::set_enabled(true).is_ok() {
+            store.set(AUTO_START_INITIALIZED_KEY, serde_json::Value::Bool(true));
+            let _ = store.save();
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    let _ = app;
+}
+
 /// Returns whether Overlayrical is currently registered to launch on Windows startup.
-/// Reads live OS state so it stays Off by default and reflects external Task Manager changes.
+/// Reads live OS state so it reflects both Settings changes and external Task Manager changes.
 #[tauri::command]
 pub fn get_auto_start_enabled() -> bool {
     #[cfg(target_os = "windows")]
@@ -38,15 +93,24 @@ pub fn get_auto_start_enabled() -> bool {
 
 /// Enables or disables per-user Windows startup via `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 #[tauri::command]
-pub fn set_auto_start_enabled(enabled: bool) -> Result<bool, String> {
+pub fn set_auto_start_enabled(app: AppHandle, enabled: bool) -> Result<bool, String> {
     #[cfg(target_os = "windows")]
     {
+        use tauri_plugin_store::StoreExt;
+
+        use crate::state::SETTINGS_STORE_FILE;
+
         win_impl::set_enabled(enabled)?;
+        if let Ok(store) = app.store(SETTINGS_STORE_FILE) {
+            store.set(AUTO_START_INITIALIZED_KEY, serde_json::Value::Bool(true));
+            let _ = store.save();
+        }
         Ok(win_impl::is_enabled().unwrap_or(enabled))
     }
 
     #[cfg(not(target_os = "windows"))]
     {
+        let _ = app;
         if enabled {
             Err("Auto-start on launch is currently supported on Windows only.".to_string())
         } else {
@@ -278,5 +342,17 @@ mod tests {
         assert!(!is_run_value_enabled(""));
         assert!(!is_run_value_enabled("   "));
         assert!(!is_run_value_enabled("\"\""));
+    }
+
+    #[test]
+    fn applies_default_auto_start_only_once_for_installed_binaries() {
+        let installed = PathBuf::from(r"C:\Users\Alex\AppData\Local\Overlayrical\overlayrical.exe");
+        let debug_bin = PathBuf::from(r"C:\Antigravity\overlayrical\src-tauri\target\debug\overlayrical.exe");
+        let release_bin = PathBuf::from(r"C:\Antigravity\overlayrical\src-tauri\target\release\overlayrical.exe");
+
+        assert!(should_apply_default_auto_start(false, &installed));
+        assert!(!should_apply_default_auto_start(true, &installed));
+        assert!(!should_apply_default_auto_start(false, &debug_bin));
+        assert!(!should_apply_default_auto_start(false, &release_bin));
     }
 }

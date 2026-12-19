@@ -155,6 +155,9 @@ export function useSettings(options: UseSettingsOptions = {}) {
   const repositionTimerRef = useRef<number | null>(null);
   const lastUnlockedBoundsRef = useRef<WindowBounds | null>(null);
   const hasPendingBoundsRef = useRef(false);
+  const programmaticBoundsInFlightRef = useRef(false);
+  const programmaticBoundsGenRef = useRef(0);
+  const programmaticSettleTimerRef = useRef<number | null>(null);
   const prevSuspendRef = useRef(suspendBoundsSave);
   const pendingEmitRef = useRef<Partial<OverlaySettings> | null>(null);
   const emitRafRef = useRef<number | null>(null);
@@ -324,8 +327,65 @@ export function useSettings(options: UseSettingsOptions = {}) {
     });
   }, []);
 
+  const applyProgrammaticBounds = useCallback(async (bounds: WindowBounds) => {
+    const gen = ++programmaticBoundsGenRef.current;
+    programmaticBoundsInFlightRef.current = true;
+    hasPendingBoundsRef.current = false;
+    if (boundsTimerRef.current !== null) {
+      window.clearTimeout(boundsTimerRef.current);
+      boundsTimerRef.current = null;
+    }
+    if (programmaticSettleTimerRef.current !== null) {
+      window.clearTimeout(programmaticSettleTimerRef.current);
+      programmaticSettleTimerRef.current = null;
+    }
+
+    try {
+      await invoke("apply_window_bounds", {
+        x: bounds.x,
+        y: bounds.y,
+        width: bounds.width,
+        height: bounds.height,
+      });
+    } catch {
+      // Ignore off-screen or transient window errors; settle timer still releases guard.
+    } finally {
+      if (gen === programmaticBoundsGenRef.current) {
+        programmaticSettleTimerRef.current = window.setTimeout(() => {
+          programmaticSettleTimerRef.current = null;
+          if (gen !== programmaticBoundsGenRef.current) return;
+          programmaticBoundsInFlightRef.current = false;
+          if (suspendRef.current) return;
+          const appWindow = getCurrentWindow();
+          void Promise.all([appWindow.outerPosition(), appWindow.outerSize()])
+            .then(([pos, size]) => {
+              if (
+                gen !== programmaticBoundsGenRef.current ||
+                suspendRef.current ||
+                programmaticBoundsInFlightRef.current ||
+                hasPendingBoundsRef.current
+              ) {
+                return;
+              }
+              const settled: WindowBounds = {
+                x: pos.x,
+                y: pos.y,
+                width: size.width,
+                height: size.height,
+              };
+              if (isValidBounds(settled)) {
+                lastUnlockedBoundsRef.current = settled;
+              }
+            })
+            .catch(() => {});
+        }, 120);
+      }
+    }
+  }, []);
+
   // Flush any unsaved unlocked resize/move synchronously before suspending saves on Lock,
-  // and seed `lastUnlockedBoundsRef` whenever returning to unlocked Edit Mode.
+  // and seed `lastUnlockedBoundsRef` whenever returning to unlocked Edit Mode (deferring
+  // one microtask so sibling effects calling `applyProgrammaticBounds` suppress stale reads).
   useEffect(() => {
     const wasSuspended = prevSuspendRef.current;
     prevSuspendRef.current = suspendBoundsSave;
@@ -346,21 +406,31 @@ export function useSettings(options: UseSettingsOptions = {}) {
 
     if (!suspendBoundsSave) {
       let active = true;
-      const appWindow = getCurrentWindow();
-      void Promise.all([appWindow.outerPosition(), appWindow.outerSize()])
-        .then(([pos, size]) => {
-          if (!active || suspendRef.current || hasPendingBoundsRef.current) return;
-          const current: WindowBounds = {
-            x: pos.x,
-            y: pos.y,
-            width: size.width,
-            height: size.height,
-          };
-          if (isValidBounds(current)) {
-            lastUnlockedBoundsRef.current = current;
-          }
-        })
-        .catch(() => {});
+      void Promise.resolve().then(() => {
+        if (!active || suspendRef.current || programmaticBoundsInFlightRef.current) return;
+        const appWindow = getCurrentWindow();
+        void Promise.all([appWindow.outerPosition(), appWindow.outerSize()])
+          .then(([pos, size]) => {
+            if (
+              !active ||
+              suspendRef.current ||
+              programmaticBoundsInFlightRef.current ||
+              hasPendingBoundsRef.current
+            ) {
+              return;
+            }
+            const current: WindowBounds = {
+              x: pos.x,
+              y: pos.y,
+              width: size.width,
+              height: size.height,
+            };
+            if (isValidBounds(current)) {
+              lastUnlockedBoundsRef.current = current;
+            }
+          })
+          .catch(() => {});
+      });
       return () => {
         active = false;
       };
@@ -378,7 +448,7 @@ export function useSettings(options: UseSettingsOptions = {}) {
       posUpdate?: { x: number; y: number },
       sizeUpdate?: { width: number; height: number },
     ) => {
-      if (!suspendRef.current) {
+      if (!suspendRef.current && !programmaticBoundsInFlightRef.current) {
         const prev = lastUnlockedBoundsRef.current;
         if (prev || (posUpdate && sizeUpdate)) {
           const candidate: WindowBounds = {
@@ -397,13 +467,14 @@ export function useSettings(options: UseSettingsOptions = {}) {
         }
         boundsTimerRef.current = window.setTimeout(async () => {
           boundsTimerRef.current = null;
-          if (!active || suspendRef.current) return;
+          if (!active || suspendRef.current || programmaticBoundsInFlightRef.current) return;
           hasPendingBoundsRef.current = false;
           try {
             const [pos, size] = await Promise.all([
               appWindow.outerPosition(),
               appWindow.outerSize(),
             ]);
+            if (!active || suspendRef.current || programmaticBoundsInFlightRef.current) return;
             const nextBounds: WindowBounds = {
               x: pos.x,
               y: pos.y,
@@ -443,6 +514,9 @@ export function useSettings(options: UseSettingsOptions = {}) {
       }
       if (repositionTimerRef.current !== null) {
         window.clearTimeout(repositionTimerRef.current);
+      }
+      if (programmaticSettleTimerRef.current !== null) {
+        window.clearTimeout(programmaticSettleTimerRef.current);
       }
       void unlistenMove.then((fn) => fn());
       void unlistenResize.then((fn) => fn());
@@ -524,5 +598,6 @@ export function useSettings(options: UseSettingsOptions = {}) {
     updateSetting,
     updateSettings,
     resetVisualSettings,
+    applyProgrammaticBounds,
   };
 }

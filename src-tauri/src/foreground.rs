@@ -129,7 +129,7 @@ mod win_impl {
 
                 // Capture initial foreground window cleanly.
                 let initial = GetForegroundWindow();
-                handle_foreground_hwnd(initial, false);
+                handle_foreground_hwnd(initial, false, false);
 
                 let fg_hook = SetWinEventHook(
                     EVENT_SYSTEM_FOREGROUND,
@@ -158,8 +158,9 @@ mod win_impl {
                 );
 
                 // Blocking OS message loop: 0% idle CPU, wakes strictly on foreground/restore events.
+                // Check `.0 > 0` (not `.as_bool()`) so a Win32 `-1` error cannot spin at 100% CPU.
                 let mut msg = MSG::default();
-                while GetMessageW(&mut msg, None, 0, 0).as_bool() {}
+                while GetMessageW(&mut msg, None, 0, 0).0 > 0 {}
 
                 if !restore_hook.is_invalid() {
                     let _ = UnhookWinEvent(restore_hook);
@@ -182,13 +183,13 @@ mod win_impl {
     /// Re-queries the live OS foreground window (e.g., right after locking Edit Mode)
     /// without blocking the caller or polling in the background.
     pub fn refresh_now() {
-        schedule_foreground_settle();
+        schedule_foreground_settle(false);
         unsafe {
-            handle_foreground_hwnd(GetForegroundWindow(), false);
+            handle_foreground_hwnd(GetForegroundWindow(), false, false);
         }
     }
 
-    fn schedule_foreground_settle() {
+    fn schedule_foreground_settle(reassert_topmost: bool) {
         let gen_id = FOREGROUND_SETTLE_GEN.fetch_add(1, Ordering::AcqRel) + 1;
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(Duration::from_millis(120)).await;
@@ -196,59 +197,87 @@ mod win_impl {
                 return;
             }
             unsafe {
-                handle_foreground_hwnd(GetForegroundWindow(), false);
+                handle_foreground_hwnd(GetForegroundWindow(), false, reassert_topmost);
             }
         });
     }
 
     unsafe extern "system" fn win_event_proc(
         _hook: HWINEVENTHOOK,
-        _event: u32,
+        event: u32,
         hwnd: HWND,
         _id_object: i32,
         _id_child: i32,
         _id_thread: u32,
         _time: u32,
     ) {
+        // Ignore background windows unminimizing with SW_SHOWNOACTIVATE so they never
+        // flicker the active game's layout profile or blacklist state.
+        if event == EVENT_SYSTEM_MINIMIZEEND {
+            let fg = GetForegroundWindow();
+            if !fg.0.is_null() && !hwnd.0.is_null() && fg != hwnd {
+                return;
+            }
+        }
         let target = if hwnd.0.is_null() {
             GetForegroundWindow()
         } else {
             hwnd
         };
-        handle_foreground_hwnd(target, true);
+        handle_foreground_hwnd(target, true, false);
     }
 
-    unsafe fn handle_foreground_hwnd(hwnd: HWND, allow_settle: bool) {
-        if allow_settle {
-            // Re-sample GetForegroundWindow() once after 120ms so rapid Windows 11 Alt-Tab
-            // transitions (which can fire a transient/null HWND before focus settles) always
-            // converge on the final target app in a single Alt-Tab.
-            schedule_foreground_settle();
-        }
+    unsafe fn handle_foreground_hwnd(
+        hwnd: HWND,
+        allow_settle: bool,
+        reassert_topmost_on_settle: bool,
+    ) {
         if hwnd.0.is_null() {
+            if allow_settle {
+                schedule_foreground_settle(true);
+            }
             return;
         }
         let own_pid = std::process::id();
         let mut pid: u32 = 0;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
         if pid == 0 || pid == own_pid {
+            if allow_settle {
+                schedule_foreground_settle(true);
+            }
             return;
         }
 
         let Some(process_name) = query_process_basename(pid) else {
+            if allow_settle {
+                schedule_foreground_settle(true);
+            }
             return;
         };
         let class_name = read_window_class(hwnd);
         let window_title = read_window_title(hwnd);
         if is_transient_shell_window(&process_name, &class_name, &window_title) {
+            if allow_settle {
+                // Re-assert topmost after settle even if focus returns to the same game
+                // (e.g., bouncing from Alt-Tab / Start menu straight back into a DX12 game).
+                schedule_foreground_settle(true);
+            }
             return;
         }
 
-        // Always re-assert topmost Z-order on non-transient focus restore (even if the process
-        // name didn't change, e.g., bouncing from Alt-Tab/Start Menu straight back to a game).
         if allow_settle {
+            // Re-sample GetForegroundWindow() once after 120ms so rapid Windows 11 Alt-Tab
+            // transitions always converge on the final target app in a single Alt-Tab.
+            schedule_foreground_settle(false);
+        }
+
+        // Always re-assert topmost Z-order on non-transient focus restore (or after a settle
+        // triggered by a transient/null shell window), even if the process name didn't change.
+        let mut reasserted_topmost = false;
+        if allow_settle || reassert_topmost_on_settle {
             if let Some(app) = APP_HANDLE.get() {
                 crate::window::schedule_topmost_reassert(app);
+                reasserted_topmost = true;
             }
         }
 
@@ -271,7 +300,7 @@ mod win_impl {
                 // Main overlay only uses `process_name` for blacklist/profile resolution.
                 if process_changed {
                     let _ = app.emit_to(MAIN_WINDOW_LABEL, EVENT_FOREGROUND_CHANGED, &next);
-                    if !allow_settle {
+                    if !reasserted_topmost {
                         crate::window::schedule_topmost_reassert(app);
                     }
                 }

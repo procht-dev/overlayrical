@@ -185,9 +185,24 @@ pub fn spawn_manual_check_if_idle(app: &AppHandle) {
 }
 
 #[cfg(feature = "updater")]
+fn build_updater(
+    app: &AppHandle,
+) -> tauri_plugin_updater::Result<tauri_plugin_updater::Updater> {
+    use tauri_plugin_updater::UpdaterExt;
+
+    let app_exit = app.clone();
+    app.updater_builder()
+        .on_before_exit(move || {
+            // Release our Win32 single-instance mutex ONLY after Minisign signature
+            // verification and extraction succeed, right before the NSIS installer launches.
+            crate::single_instance::shutdown(&app_exit);
+        })
+        .build()
+}
+
+#[cfg(feature = "updater")]
 async fn run_update_check(app: &AppHandle, manual: bool) -> Result<UpdateStatusPayload, String> {
     use tauri_plugin_store::StoreExt;
-    use tauri_plugin_updater::UpdaterExt;
 
     use crate::{state::SETTINGS_STORE_FILE, tray};
 
@@ -209,7 +224,7 @@ async fn run_update_check(app: &AppHandle, manual: bool) -> Result<UpdateStatusP
         .and_then(|store| store.get("skippedUpdateVersion"))
         .and_then(|v| v.as_str().map(str::to_string));
 
-    let updater = match app.updater() {
+    let updater = match build_updater(app) {
         Ok(u) => u,
         Err(err) => {
             let msg = format!("Updater is not configured: {err}");
@@ -330,8 +345,6 @@ pub async fn install_available_update(app: AppHandle) -> Result<(), String> {
         };
         use std::time::{Duration, Instant};
 
-        use tauri_plugin_updater::UpdaterExt;
-
         let state = app.state::<UpdaterState>();
         let Ok(_guard) = state.op_lock.try_lock() else {
             return Err("An update operation is already in progress.".to_string());
@@ -341,8 +354,7 @@ pub async fn install_available_update(app: AppHandle) -> Result<(), String> {
         let update = match cached {
             Some(u) => u,
             None => {
-                let updater = app
-                    .updater()
+                let updater = build_updater(&app)
                     .map_err(|e| format!("Updater is not configured: {e}"))?;
                 updater
                     .check()
@@ -394,9 +406,6 @@ pub async fn install_available_update(app: AppHandle) -> Result<(), String> {
                             s.status = UpdatePhase::Installing;
                             s.progress_percent = Some(100);
                         });
-                    // Release our Win32 single-instance mutex BEFORE the NSIS installer
-                    // relaunches the updated binary so the new instance starts cleanly.
-                    crate::single_instance::shutdown(&app_finish);
                 },
             )
             .await;

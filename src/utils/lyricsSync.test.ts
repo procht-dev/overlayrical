@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   computeEffectivePositionMs,
+  computeNextLineDelayMs,
   findActiveLineIndex,
 } from "./lyricsSync.ts";
 import type { LyricLine, MediaState } from "../types/media.ts";
@@ -62,5 +63,22 @@ describe("computeEffectivePositionMs", () => {
     const media = makeMedia({ positionMs: 58_000 });
     assert.equal(computeEffectivePositionMs(media, 1_005_000, 0), 60_000);
     assert.equal(computeEffectivePositionMs(makeMedia({ positionMs: 500 }), 1_000_000, -2_000), 0);
+  });
+});
+
+describe("computeNextLineDelayMs", () => {
+  it("returns null on final line or when next timestamp exceeds durationMs", () => {
+    assert.equal(computeNextLineDelayMs(SAMPLE_LINES, 3, 50_000, 60_000), null);
+    const trailingLines: LyricLine[] = [
+      { timeMs: 10_000, text: "Line one" },
+      { timeMs: 61_500, text: "Past duration" },
+    ];
+    assert.equal(computeNextLineDelayMs(trailingLines, 0, 60_000, 60_000), null);
+  });
+
+  it("clamps upcoming line delay between 16ms and 1000ms", () => {
+    assert.equal(computeNextLineDelayMs(SAMPLE_LINES, 0, 15_000, 60_000), 1000);
+    assert.equal(computeNextLineDelayMs(SAMPLE_LINES, 0, 19_800, 60_000), 206);
+    assert.equal(computeNextLineDelayMs(SAMPLE_LINES, 0, 19_999, 60_000), 16);
   });
 });

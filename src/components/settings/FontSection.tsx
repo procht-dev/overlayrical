@@ -58,9 +58,16 @@ export const FontSection = memo(function FontSection({
   const [fontBrowserOpen, setFontBrowserOpen] = useState(false);
   const [fontSearch, setFontSearch] = useState("");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const hasAutoLoadedSystemRef = useRef(false);
 
   useEffect(() => {
-    if (fontBrowserOpen && systemFonts.length === 0 && !loadingSystem) {
+    if (
+      fontBrowserOpen &&
+      systemFonts.length === 0 &&
+      !loadingSystem &&
+      !hasAutoLoadedSystemRef.current
+    ) {
+      hasAutoLoadedSystemRef.current = true;
       void loadSystemFonts(false);
     }
   }, [fontBrowserOpen, systemFonts.length, loadingSystem, loadSystemFonts]);

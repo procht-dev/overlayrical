@@ -1,86 +1,117 @@
-# Overlayrical
+<p align="center">
+  <img src="src-tauri/icons/icon.png" width="72" alt="Overlayrical icon" />
+</p>
 
-A lightweight, transparent, always-on-top, click-through desktop lyrics overlay for Windows 10/11 built with **Tauri v2** and **Rust**.
+<h1 align="center">Overlayrical</h1>
+
+<p align="center">
+  Floating, click-through song lyrics for Windows.
+</p>
+
+<p align="center">
+  <a href="https://github.com/procht-dev/overlayrical/releases"><img src="https://img.shields.io/github/v/release/procht-dev/overlayrical?label=release&color=brightgreen" alt="Latest release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License" /></a>
+</p>
 
 https://github.com/user-attachments/assets/5e0b3634-8fba-4ed2-a7f9-36a7baf460ae
 
 ---
 
-## What It Does
+## Features
 
-Overlayrical floats real-time, synced song lyrics directly over your desktop, browser, or Borderless Windowed games without getting in the way.
-
-- **Automatic Media Tracking:** Reads your active player automatically via Windows SMTC (Spotify, YouTube Music, browsers, VLC) with zero login required.
-- **Synced Lyrics & Offline Cache:** Fetches synced lyrics from [LRCLIB](https://lrclib.net), caches played tracks locally for offline listening, and includes a built-in Lyrics Picker, custom `.lrc` paste, and per-track timing offsets.
-- **Offline Romanization:** Automatically detects and romanizes Japanese (MeCab/IPADIC), Korean, Chinese, and Cyrillic lyrics locally (`Off`, `Subtitle`, or `Replace`).
+- Picks up whatever is playing in Spotify, YouTube Music, Apple Music, browsers, VLC, and other Windows media players with no account or login.
+- Pulls synced lyrics from [LRCLIB](https://lrclib.net) and caches played tracks locally so downloaded or offline music still shows lyrics without internet.
+- Stays click-through when locked, floating over your desktop, browser, or Borderless Windowed games while idling near 0% CPU.
+- Safe to run over games. It's a normal Windows overlay, so it never touches game files or triggers anti-cheat.
+- Romanizes Japanese, Korean, Chinese, and Cyrillic lyrics offline, either as a subtitle under the original line or in place of it.
+- Customizable fonts (built-in presets, installed Windows fonts, or imported `.ttf`, `.otf`, `.woff`, and `.woff2` files), colors, outlines, album-art tinting, translucent backgrounds, line animations, track info, and a progress bar.
+- Per-app layouts, an app blacklist, a built-in Lyrics Picker, custom `.lrc` paste, per-track timing offsets, optional start-on-boot, and signed in-app updates.
 
 <p align="center">
-  <img width="480" alt="overlayrical_demo_2" src="https://github.com/user-attachments/assets/462ca3d3-1c45-43fb-9831-84f8ba9a4831" />
+  <img width="480" alt="Overlayrical Edit Mode displaying Japanese lyrics with romaji subtitles alongside the Settings panel" src="https://github.com/user-attachments/assets/462ca3d3-1c45-43fb-9831-84f8ba9a4831" />
 </p>
 
-- **Customizable Display:** Adjust fonts (built-in, installed Windows fonts, or imported `.ttf`/`.otf`/`.woff2`), colors, album-art tinting, adjustable translucent backdrop, smooth GPU lyric transitions, optional Track Info (`Title`, `Artist`, `Album`) and Progress Bar (`Line`, `Timer`, `Countdown`), app blacklist, and per-app layout profiles.
-
 <p align="center">
-  <img width="480" alt="overlayrical_demo_1" src="https://github.com/user-attachments/assets/4a27f45b-89f7-4099-9aaf-9b71fb39e62f" />
+  <img width="480" alt="Customizing font family, size, opacity, and alignment in Overlayrical Edit Mode" src="https://github.com/user-attachments/assets/4a27f45b-89f7-4099-9aaf-9b71fb39e62f" />
 </p>
 
 ---
 
-## Why It's Useful
+## Install
 
-- **No Alt-Tabbing:** Keep lyrics readable while gaming, working, or studying—all mouse clicks pass straight through the overlay in Locked mode.
-- **Minimal Overhead:** Built on native Rust and WebView2, idling near 0% CPU when paused, hidden, or playing media without lyrics.
-- **Anti-Cheat Safe:** Uses standard OS-level always-on-top windows with zero DirectX/Vulkan hooking or DLL injection (run games in **Borderless Windowed** or **Windowed** mode).
-- **Works Without an Account:** Connects to your existing desktop music players automatically and still shows previously cached lyrics offline.
+Requires Windows 10 or 11 (64-bit) and the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) (already preinstalled on Windows 11 and most Windows 10 PCs).
+
+1. Download the latest `_x64-setup.exe` installer from the [Releases](https://github.com/procht-dev/overlayrical/releases) page and run it (installs per-user with no admin prompt).
+2. Launch Overlayrical. Because the installer isn't code-signed yet, Windows SmartScreen may show a "Windows protected your PC" prompt on first launch. Click **More info**, then **Run anyway**.
+3. Play a song in Spotify, YouTube Music, or any supported Windows player and lyrics will show up automatically.
+
+### Controls
+
+| Action                                      | How                                                                                   |
+| :------------------------------------------ | :------------------------------------------------------------------------------------ |
+| Toggle Locked (click-through) and Edit Mode | Press `Ctrl + Shift + L` or left-click the System Tray icon                           |
+| Move or resize the overlay                  | Drag the top bar or window edges while in Edit Mode                                   |
+| Open Settings, Apps, or Lyrics              | Click the gear or **Lyrics** button in Edit Mode, or right-click the System Tray icon |
+| Hide or quit                                | Right-click the System Tray icon                                                      |
 
 ---
 
-## Getting Started
+## Troubleshooting
 
-### 1. Download & Run (Windows 10/11)
+- **Wrong song version or mismatched lyrics?** Sometimes a track matches a live recording, radio edit, remix, or unsynced entry instead of the studio version. Press `Ctrl + Shift + L`, open **Lyrics**, and pick the right match from LRCLIB. Your choice is saved permanently for that song.
+- **Lyrics slightly early or late?** Open **Edit Mode → Settings** and adjust **This Track Offset** (`-100ms` / `+100ms`) for that specific song, or **Global Offset** to shift everything.
+- **Song has no lyrics?** Lyrics come from the community-run [LRCLIB](https://lrclib.net) database, so brand-new, niche, or unreleased tracks might not be there yet. You can paste your own synced `.lrc` text under **Edit Mode → Lyrics → Paste Offline LRC**, and it stays saved offline.
 
-1. Download the latest Windows installer (`Overlayrical_1.0.1_x64-setup.exe`) from the [GitHub Releases](https://github.com/procht-dev/overlayrical/releases) page and run it.
-2. Launch **Overlayrical** (if Windows SmartScreen prompts on first launch for an unsigned app, click **More info → Run anyway**).
-3. Play any song in Spotify, YouTube Music, or another Windows media player—lyrics appear automatically.
+---
 
-### 2. Basic Controls
+## Known limitations
 
-- **`Ctrl + Shift + L`** *(or left-click the System Tray icon)* — Toggle between **Locked** (click-through) and **Edit Mode**.
-- **Move & Resize** — Drag the top bar or edges while in **Edit Mode**.
-- **Settings / Apps / Lyrics** — Click the gear or **Lyrics** button in **Edit Mode**, or right-click the **System Tray** icon to open Settings, hide the overlay, or quit.
+- Windows only for now (macOS and Linux support is on the future list).
+- Games need to run in Borderless Windowed or Windowed mode. Exclusive Fullscreen hides standard Windows overlays.
+- Windows SmartScreen may warn on first launch until the project qualifies for free open-source code signing.
+- An internet connection is needed the first time a song plays to look up lyrics on LRCLIB. Cached or pasted lyrics work offline afterward.
 
-### 3. Build from Source *(Optional)*
+---
 
-Requires **Node.js**, **pnpm**, **Rust** (`stable-x86_64-pc-windows-msvc`), and **Visual Studio C++ Build Tools**:
+## Privacy, data & uninstall
+
+Overlayrical collects no telemetry or analytics and never asks for an account. The only network requests it makes are to `lrclib.net` when fetching lyrics and to GitHub Releases when checking for updates (which you can turn off anytime in Settings).
+
+Settings and imported fonts live in `%APPDATA%\com.overlayrical.app`, and cached lyrics and manual overrides are stored in `%LOCALAPPDATA%\com.overlayrical.app\lyrics`. To uninstall, remove Overlayrical normally from Windows **Settings → Apps → Installed apps**.
+
+---
+
+## Under the hood & building from source
+
+Overlayrical pairs a native Rust backend (reading Windows SMTC directly, with no DirectX/Vulkan hooking and offline Japanese MeCab/IPADIC parsing) with a lightweight React + WebView2 frontend for GPU-composited transitions.
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Tauri%20v2-24C8DB?style=for-the-badge&logo=tauri&logoColor=white" alt="Tauri v2" />
+  <img src="https://img.shields.io/badge/Rust-000000?style=for-the-badge&logo=rust&logoColor=white" alt="Rust" />
+  <img src="https://img.shields.io/badge/React-20232A?style=for-the-badge&logo=react&logoColor=61DAFB" alt="React" />
+  <img src="https://img.shields.io/badge/TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript" />
+</p>
+
+To build locally, install Node.js, pnpm, Rust (`stable-x86_64-pc-windows-msvc`), and Visual Studio C++ Build Tools:
 
 ```powershell
 pnpm install
-pnpm tauri dev          # Run locally in dev mode
-pnpm build:installer    # Build Windows NSIS installer
+pnpm tauri dev          # run in dev mode
+pnpm build:installer    # build the Windows NSIS installer
 ```
 
 ---
 
-## Notes & Troubleshooting
+## Feedback & support
 
-- **Mismatched Lyrics or Wrong Track Version:** Sometimes a song may match a different version (such as a short/radio edit, live recording, remix, or plain-only entry). Press **`Ctrl + Shift + L`** → **Lyrics** to pick the right version from LRCLIB—your choice is saved permanently for that track. Automatic matching will continue to be improved in upcoming updates.
-- **Out-of-Sync Timing:** If lyrics appear slightly early or late, open **Edit Mode → Settings** and adjust **This Track Offset** (`-100ms` / `+100ms`) to fine-tune that specific song, or **Global Offset** for all tracks.
-- **Missing Lyrics & Offline Use:** Lyrics come from the community-maintained [LRCLIB](https://lrclib.net) database, so some tracks (such as brand-new, niche, or unreleased songs) may not have lyrics available yet. You can paste your own synced lyrics anytime under **Edit Mode → Lyrics → Paste Offline LRC**. An internet connection is needed the first time a song plays, and any cached or pasted lyrics work offline afterward.
-- **Games:** Run games in **Borderless Windowed** or **Windowed** mode—Exclusive Fullscreen hides standard OS-level overlays.
+Found a bug, a game where the overlay misbehaves, or a feature idea? Open an issue on [GitHub Issues](https://github.com/procht-dev/overlayrical/issues), or check the [Releases](https://github.com/procht-dev/overlayrical/releases) page to see what changed in recent builds.
 
----
-
-## Support
-
-Overlayrical is free and open-source with no locked features. If it's useful to you and you'd like to support ongoing updates:
-
-- **[Ko-fi](https://ko-fi.com/prochtdev)**
-- **[Patreon](https://www.patreon.com/cw/prochtdev)**
+Overlayrical is free and open-source with nothing locked behind a paywall. If it's been handy for you and you want to support future updates, tips on [Ko-fi](https://ko-fi.com/prochtdev) or [Patreon](https://www.patreon.com/cw/prochtdev) are always appreciated.
 
 ---
 
-## Credits & License
+## Credits & license
 
-- Synced lyrics are powered by **[LRCLIB](https://lrclib.net)**.
-- Licensed under the **[MIT License](LICENSE)** — see **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)** for embedded open-source software and IPADIC dictionary attributions.
-- *Overlayrical is an independent open-source utility and is not affiliated with, endorsed by, or sponsored by Spotify, YouTube, Apple, or LRCLIB.*
+- Synced lyrics are provided by [LRCLIB](https://lrclib.net).
+- Released under the [MIT License](LICENSE). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for bundled open-source libraries and IPADIC dictionary attributions.
+- Overlayrical is an independent open-source project and is not affiliated with, endorsed by, or sponsored by Spotify, YouTube, Apple, or LRCLIB.

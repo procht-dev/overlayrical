@@ -1,4 +1,4 @@
-export const APP_VERSION = "1.0.1";
+export const APP_VERSION = "1.0.2";
 export const REPO_URL = "https://github.com/procht-dev/overlayrical";
 export const LRCLIB_URL = "https://lrclib.net";
 

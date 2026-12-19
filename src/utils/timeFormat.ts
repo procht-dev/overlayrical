@@ -14,11 +14,17 @@ export function formatElapsed(ms: number): string {
 }
 
 /**
- * Formats remaining duration as `-m:ss` (clamped at `-0:00`).
+ * Formats remaining duration as `-m:ss` (clamped at `-0:00`), derived from whole
+ * elapsed seconds so `elapsed + countdown` always sums cleanly to `duration`.
  */
 export function formatCountdown(positionMs: number, durationMs: number): string {
-  const remainingMs = Math.max(0, durationMs - Math.max(0, positionMs));
-  return `-${formatElapsed(remainingMs)}`;
+  const totalSecs = Math.max(0, Math.floor(Number.isFinite(durationMs) ? durationMs / 1000 : 0));
+  const elapsedSecs = Math.max(
+    0,
+    Math.min(totalSecs, Math.floor(Number.isFinite(positionMs) ? positionMs / 1000 : 0)),
+  );
+  const remainingSecs = Math.max(0, totalSecs - elapsedSecs);
+  return `-${formatElapsed(remainingSecs * 1000)}`;
 }
 
 /**

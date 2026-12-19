@@ -78,15 +78,20 @@ export function shouldDampBackwardDrift(
 /**
  * Computes the exact milliseconds to wait until the next lyric timestamp,
  * clamped to `[16, 1000]` ms for high precision with minimal JS wakeups.
- * Returns `null` when already on (or past) the final line.
+ * Returns `null` when already on (or past) the final line, or when the next
+ * timestamp exceeds `durationMs` (preventing a 16ms end-of-track timer spin).
  */
 export function computeNextLineDelayMs(
   lines: readonly LyricLine[],
   activeIndex: number,
   adjustedPosMs: number,
+  durationMs = 0,
 ): number | null {
   const nextIdx = activeIndex + 1;
   if (nextIdx < 0 || nextIdx >= lines.length) {
+    return null;
+  }
+  if (durationMs > 0 && lines[nextIdx].timeMs > durationMs) {
     return null;
   }
   const delta = lines[nextIdx].timeMs - adjustedPosMs + 6;

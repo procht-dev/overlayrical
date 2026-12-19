@@ -45,7 +45,7 @@ export const TimingAndStatusSection = memo(function TimingAndStatusSection({
 }: TimingAndStatusSectionProps) {
   const { status } = useOverlayMode(true);
   const [shortcutDraft, setShortcutDraft] = useState(status.shortcut);
-  const [autoStartEnabled, setAutoStartEnabled] = useState(false);
+  const [autoStartEnabled, setAutoStartEnabled] = useState(true);
   const [autoStartBusy, setAutoStartBusy] = useState(false);
   const [autoStartError, setAutoStartError] = useState<string | null>(null);
   const mountedRef = useRef(true);
@@ -215,7 +215,7 @@ export const TimingAndStatusSection = memo(function TimingAndStatusSection({
           type="button"
           disabled={autoStartBusy}
           onClick={() => void toggleAutoStart()}
-          title="Launch Overlayrical automatically when you sign into Windows (Off by default)"
+          title="Launch Overlayrical automatically when you sign into Windows (On by default)"
           className={`flex w-full cursor-pointer items-center justify-between rounded border px-2 py-1 text-[10px] transition-colors disabled:opacity-60 ${
             autoStartEnabled
               ? "border-sky-400/45 bg-sky-500/20 text-sky-100"

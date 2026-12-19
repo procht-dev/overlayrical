@@ -143,9 +143,23 @@ fn validate_existing_file_name(file_name: &str) -> Result<String, String> {
     if trimmed.is_empty()
         || trimmed.contains('/')
         || trimmed.contains('\\')
+        || trimmed.contains(':')
         || trimmed.contains("..")
     {
         return Err("Invalid font filename".to_string());
+    }
+    let mut components = Path::new(trimmed).components();
+    match (components.next(), components.next()) {
+        (Some(std::path::Component::Normal(_)), None) => {}
+        _ => return Err("Invalid font filename".to_string()),
+    }
+    let ext = Path::new(trimmed)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !ALLOWED_EXTENSIONS.contains(&ext.as_str()) {
+        return Err("Unsupported font file extension".to_string());
     }
     Ok(trimmed.to_string())
 }
@@ -388,6 +402,19 @@ mod tests {
         );
         assert!(sanitize_font_filename("malware.exe").is_err());
         assert!(sanitize_font_filename("noextension").is_err());
+    }
+
+    #[test]
+    fn validates_existing_font_filenames_strictly() {
+        assert_eq!(validate_existing_file_name("Inter-Bold.ttf").unwrap(), "Inter-Bold.ttf");
+        assert_eq!(validate_existing_file_name("font.WOFF2").unwrap(), "font.WOFF2");
+        assert!(validate_existing_file_name("C:secret.ttf").is_err());
+        assert!(validate_existing_file_name("D:other.otf").is_err());
+        assert!(validate_existing_file_name("font.ttf:ads").is_err());
+        assert!(validate_existing_file_name("../escape.ttf").is_err());
+        assert!(validate_existing_file_name("sub/font.ttf").is_err());
+        assert!(validate_existing_file_name("notes.txt").is_err());
+        assert!(validate_existing_file_name("").is_err());
     }
 
     #[test]

@@ -5,7 +5,6 @@ import {
   useRef,
   type CSSProperties,
 } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { EditChrome } from "./components/EditChrome";
 import { LyricDisplay } from "./components/LyricDisplay";
@@ -42,7 +41,7 @@ function MainOverlay() {
   const availableUpdateVersion = hasVisibleUpdateNotice(update) ? update.availableVersion : null;
 
   // Never overwrite saved floating windowBounds while locked (programmatic profile moves only).
-  const { settings, loaded: settingsLoaded } = useSettings({
+  const { settings, loaded: settingsLoaded, applyProgrammaticBounds } = useSettings({
     trackWindowBounds: true,
     suspendBoundsSave: status.isLocked,
   });
@@ -81,14 +80,15 @@ function MainOverlay() {
     if (wasUninitialized && targetKey === "__base__") return;
 
     if (b) {
-      void invoke("apply_window_bounds", {
-        x: b.x,
-        y: b.y,
-        width: b.width,
-        height: b.height,
-      }).catch(() => {});
+      void applyProgrammaticBounds(b);
     }
-  }, [settingsLoaded, status.isLocked, activeProfileApp, effectiveSettings.windowBounds]);
+  }, [
+    settingsLoaded,
+    status.isLocked,
+    activeProfileApp,
+    effectiveSettings.windowBounds,
+    applyProgrammaticBounds,
+  ]);
 
   useActiveCustomFont(effectiveSettings.font);
 
@@ -202,7 +202,7 @@ function MainOverlay() {
       className={`flex max-h-full min-h-0 w-full flex-col items-center overflow-hidden ${
         bg.enabled && hasVisibleContent ? "" : "py-1"
       } transition-colors duration-300 ${
-        bg.enabled && bg.blur && hasVisibleContent ? "backdrop-blur-md" : ""
+        bg.enabled && bg.blur && !status.isLocked && !hideLockedOverlay ? "backdrop-blur-md" : ""
       }`}
       style={bgStyle}
     >
