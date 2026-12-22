@@ -45,6 +45,8 @@ Requires Windows 10 or 11 (64-bit) and the [Microsoft Edge WebView2 Runtime](htt
 2. Launch Overlayrical. Because the installer isn't code-signed yet, Windows SmartScreen may show a "Windows protected your PC" prompt on first launch. Click **More info**, then **Run anyway**.
 3. Play a song in Spotify, YouTube Music, or any supported Windows player and lyrics will show up automatically.
 
+> **Spotify Setup Tip:** If Spotify is playing but Overlayrical isn't picking it up, make sure **Media Overlay** is turned **On** under Spotify **Settings → Display** (and that Spotify Connect is set to **This computer**).
+
 ### Controls
 
 | Action                                      | How                                                                                   |
