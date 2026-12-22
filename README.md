@@ -58,6 +58,7 @@ Requires Windows 10 or 11 (64-bit) and the [Microsoft Edge WebView2 Runtime](htt
 
 ## Troubleshooting
 
+- **Spotify playing, but Overlayrical isn't picking it up (or stays stuck on the sample lyrics)?** Open Spotify's **Settings → Display** and make sure **Show desktop overlay when using media keys** is turned **On**, then restart Spotify if needed. Overlayrical reads tracks through Windows media controls, so Spotify won't show up if that toggle is off (press `Win + A` to check whether Windows itself shows your song card). If you have Spotify open on more than one PC at the same time (Spotify Connect), make sure playback is set to **This computer** in Spotify's bottom-right device picker.
 - **Wrong song version or mismatched lyrics?** Sometimes a track matches a live recording, radio edit, remix, or unsynced entry instead of the studio version. Press `Ctrl + Shift + L`, open **Lyrics**, and pick the right match from LRCLIB. Your choice is saved permanently for that song.
 - **Lyrics slightly early or late?** Open **Edit Mode → Settings** and adjust **This Track Offset** (`-100ms` / `+100ms`) for that specific song, or **Global Offset** to shift everything.
 - **Song has no lyrics?** Lyrics come from the community-run [LRCLIB](https://lrclib.net) database, so brand-new, niche, or unreleased tracks might not be there yet. You can paste your own synced `.lrc` text under **Edit Mode → Lyrics → Paste Offline LRC**, and it stays saved offline.

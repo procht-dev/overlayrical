@@ -194,8 +194,10 @@ fn build_updater(
     app.updater_builder()
         .on_before_exit(move || {
             // Release our Win32 single-instance mutex ONLY after Minisign signature
-            // verification and extraction succeed, right before the NSIS installer launches.
+            // verification and extraction succeed, right before the NSIS installer launches,
+            // and chain Tauri's default `cleanup_before_exit()` so tray icons & windows clean up.
             crate::single_instance::shutdown(&app_exit);
+            app_exit.cleanup_before_exit();
         })
         .build()
 }

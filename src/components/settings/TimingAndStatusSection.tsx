@@ -405,7 +405,13 @@ export const TimingAndStatusSection = memo(function TimingAndStatusSection({
             )}
           </div>
         ) : (
-          <p className="text-[10px] text-white/45">No active media session detected.</p>
+          <div className="space-y-1 text-[10px]">
+            <p className="text-white/45">No active media session detected.</p>
+            <p className="text-[9.5px] leading-relaxed text-white/35">
+              Using Spotify? Turn on &ldquo;Show desktop overlay when using media keys&rdquo; under
+              Spotify Settings → Display.
+            </p>
+          </div>
         )}
       </section>
     </>
